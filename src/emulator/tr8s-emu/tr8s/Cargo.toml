@@ -1,0 +1,24 @@
+[package]
+name = "tr8s-emu"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "Runs the TR-8S main firmware image on emulated hardware"
+publish = false
+
+[lib]
+name = "tr8s_emu"
+
+[dependencies]
+sha2 = "0.10"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+coremidi = "0.9.2"
+
+[profile.release]
+debug = 1
+
+[profile.dev]
+opt-level = 2
+
+[workspace]
