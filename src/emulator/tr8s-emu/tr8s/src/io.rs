@@ -56,6 +56,9 @@ pub struct Io {
     /// The boot flash and its controller.
     pub qspi: flash::Controller,
     pub lcd: lcd::Lcd,
+    /// What was sent to the display, once this is set: the cycle, whether it was data, and the byte.
+    #[cfg(feature = "probe")]
+    pub lcd_log: Option<Vec<(u64, [u8; 2])>>,
     pub leds: leds::Leds,
     /// The sample flash.
     pub nor: nor::Nor,
@@ -114,7 +117,7 @@ pub(crate) fn crc32(bytes: &[u8]) -> u32 {
 }
 
 /// Feeds the low `size` bytes of a word to a CRC-32 under way.
-fn feed_crc(mut crc: u32, size: u32, value: u32) -> u32 {
+pub(crate) fn feed_crc(mut crc: u32, size: u32, value: u32) -> u32 {
     for b in value.to_le_bytes().into_iter().take(size as usize) {
         crc ^= u32::from(b);
         for _ in 0..8 {
@@ -144,6 +147,8 @@ impl Io {
             serial: (0..16).map(|_| Serial::default()).collect(),
             qspi: flash::Controller::new(vec![0xff; 256]),
             lcd: Default::default(),
+            #[cfg(feature = "probe")]
+            lcd_log: None,
             leds: Default::default(),
             nor: Default::default(),
             panel: panel::Panel::new(180_000_000),
@@ -262,6 +267,10 @@ impl Io {
     fn lcd_byte(&mut self, b: u8) {
         // 0x40026218 bit 29 selects data.
         let data = self.stored(0x4002_6218) >> 29 & 1 == 1;
+        #[cfg(feature = "probe")]
+        if let Some(log) = &mut self.lcd_log {
+            log.push((self.now, [data as u8, b]));
+        }
         if data { self.lcd.data(b) } else { self.lcd.command(b) }
     }
 

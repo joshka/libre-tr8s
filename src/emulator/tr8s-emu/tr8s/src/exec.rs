@@ -61,11 +61,11 @@ impl Cpu {
     }
     #[inline(always)]
     fn read16(&mut self, bus: &mut Bus, a: u32) -> u32 {
-        if Self::is_private(a) { self.private_read(a) >> (8 * (a & 2)) & 0xffff } else { bus.read16(a) as u32 }
+        if Self::is_private(a) { self.private_read_sized(a, 2) >> (8 * (a & 2)) & 0xffff } else { bus.read16(a) as u32 }
     }
     #[inline(always)]
     fn read8(&mut self, bus: &mut Bus, a: u32) -> u32 {
-        if Self::is_private(a) { self.private_read(a) >> (8 * (a & 3)) & 0xff } else { bus.read8(a) as u32 }
+        if Self::is_private(a) { self.private_read_sized(a, 1) >> (8 * (a & 3)) & 0xff } else { bus.read8(a) as u32 }
     }
     #[inline(always)]
     fn write32(&mut self, bus: &mut Bus, a: u32, v: u32) {

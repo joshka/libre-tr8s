@@ -60,6 +60,7 @@ impl Channel {
     }
 }
 
+#[cfg_attr(feature = "probe", derive(Clone))]
 pub struct Dma {
     enable: u32,
     pub ch: [Channel; 8],

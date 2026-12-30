@@ -61,6 +61,7 @@ enum Flow {
 }
 
 /// What the controller and the card's own registers need to know of a card.
+#[cfg_attr(feature = "probe", derive(Clone))]
 struct Socketed {
     card: Shared,
     size: u64,
@@ -69,6 +70,7 @@ struct Socketed {
     locked: bool,
 }
 
+#[cfg_attr(feature = "probe", derive(Clone))]
 pub struct Sd {
     card: Option<Socketed>,
     regs: [u32; 0x90],
@@ -180,6 +182,12 @@ impl Sd {
 
     pub fn owns(a: u32) -> bool {
         (BASE..BASE + 0x240).contains(&a) || a == FIFO
+    }
+
+    /// Registers a private copy may use without reaching the card: all but the command and the data buffer.
+    #[cfg(feature = "probe")]
+    pub(crate) fn settings(a: u32) -> bool {
+        Self::owns(a) && a != FIFO && !matches!(a - BASE, 0..4 | 0x60..0x64)
     }
 
     pub fn read(&mut self, a: u32, size: u32) -> u32 {

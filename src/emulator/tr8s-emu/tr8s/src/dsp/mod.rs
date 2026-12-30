@@ -12,6 +12,8 @@ pub mod ext_in;
 mod live;
 mod player;
 pub mod usb;
+#[cfg(feature = "probe")]
+pub(crate) mod shadow;
 #[cfg_attr(not(all(target_arch = "aarch64", target_os = "macos")), path = "nojit.rs")]
 mod jit;
 
@@ -55,6 +57,7 @@ const LAZY: u64 = SAMPLE_HZ / 1000;
 /// Ramp lengths in milliseconds by code, measured on a SYSTEM-1 to about 1%.
 const RAMP_MS: [u32; 16] = [4, 8, 12, 16, 20, 24, 28, 32, 36, 40, 48, 56, 64, 72, 80, 96];
 
+#[cfg_attr(feature = "probe", derive(Clone, Copy))]
 struct Running {
     /// Word index of the entry.
     at: usize,

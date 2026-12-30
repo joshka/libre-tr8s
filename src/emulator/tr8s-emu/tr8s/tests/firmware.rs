@@ -1324,6 +1324,7 @@ fn live_sound_gets_rougher_but_never_later() {
 }
 
 /// `run` leaves out turns of loops that wait (`skip.rs`), and `run_traced` doesn't.
+#[cfg(not(feature = "probe"))] // which has nothing skipped
 #[test]
 fn skipped_waiting_changes_nothing() {
     let (Some(mut a), Some(mut b)) = (machine(true), machine(true)) else { return };

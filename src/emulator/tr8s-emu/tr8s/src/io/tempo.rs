@@ -11,6 +11,7 @@ const HOLD: u32 = 1 << 6;
 const INTERRUPT: u32 = 1 << 14;
 
 #[derive(Default)]
+#[cfg_attr(feature = "probe", derive(Clone))]
 pub struct Tempo {
     period: u32,
     control: u32,

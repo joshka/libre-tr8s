@@ -1,5 +1,6 @@
 //! The 16 x 2 character LCD: an ST7036-class controller on serial channel 7.
 
+#[cfg_attr(feature = "probe", derive(Clone, PartialEq, Eq))]
 pub struct Lcd {
     pub ddram: [u8; 128],
     pub cgram: [u8; 64],

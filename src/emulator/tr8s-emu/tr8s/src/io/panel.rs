@@ -19,6 +19,7 @@ pub struct Digit {
     pub point_mode: u8,
 }
 
+#[cfg_attr(feature = "probe", derive(Clone))]
 pub struct Panel {
     /// Milliseconds in CPU cycles.
     ms: u64,

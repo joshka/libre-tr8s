@@ -15,6 +15,7 @@ pub enum Sent {
 }
 
 #[derive(Default)]
+#[cfg_attr(feature = "probe", derive(Clone))]
 pub struct Serial {
     /// SMR in the low byte, SCR (or IBCR) above it.
     mode: u32,
