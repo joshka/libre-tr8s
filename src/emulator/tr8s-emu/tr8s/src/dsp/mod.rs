@@ -12,7 +12,7 @@ pub mod ext_in;
 mod live;
 mod player;
 pub mod usb;
-#[path = "nojit.rs"]
+#[cfg_attr(not(all(target_arch = "aarch64", target_os = "macos")), path = "nojit.rs")]
 mod jit;
 
 use decode::{Op, raw, to_raw};
