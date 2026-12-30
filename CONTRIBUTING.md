@@ -11,6 +11,9 @@ documentation under CC-BY-SA-4.0, and all code - firmware, DSP toolkit and every
 GPL-3.0-or-later. (MPL-2.0 is held in reserve for any file that must combine with
 differently-licensed kernel code such as uT-Kernel, marked on that file when it happens.)
 
+The exception is `src/emulator/tr8s-emu/`: contributions to that folder, code and documentation, are
+licensed under MIT, and the relicensing grant below does not apply to them.
+
 In addition, by submitting a contribution you grant the project owner the right to relicense it,
 alone or together with the rest of the project, under any other licence, including a licence
 that is not open source. You keep your own copyright. If you do not agree to that, do not

@@ -29,3 +29,18 @@ path = "flasher/src/lib/bps.ts"
 precedence = "aggregate"
 SPDX-FileCopyrightText = ["2016-2024 Marc Robledo", "2026 libre-tr8s authors <https://github.com/marekstodolny/libre-tr8s>"]
 SPDX-License-Identifier = "MIT"
+
+# The TR-8S emulator, code and documentation: MIT, agreed as an exception in
+# https://github.com/marekstodolny/libre-tr8s/issues/14
+[[annotations]]
+path = "src/emulator/tr8s-emu/**"
+precedence = "aggregate"
+SPDX-FileCopyrightText = "2026 Josh McKinney"
+SPDX-License-Identifier = "MIT"
+
+# Its sound DSP code includes parts of roland-plugout-reveng (MIT).
+[[annotations]]
+path = "src/emulator/tr8s-emu/tr8s/src/dsp/**"
+precedence = "aggregate"
+SPDX-FileCopyrightText = ["2026 Josh McKinney", "2026 Emilio Norrmann"]
+SPDX-License-Identifier = "MIT"
