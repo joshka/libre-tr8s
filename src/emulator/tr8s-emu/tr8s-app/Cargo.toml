@@ -1,0 +1,21 @@
+[package]
+name = "tr8s-app"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "Mac app that runs the TR-8S v3.00 firmware image and shows its front panel"
+publish = false
+
+[dependencies]
+tr8s-emu = { path = "../tr8s" }
+# Not on crates.io yet. Pinned, as it still changes a lot. Without `native-file-dialog`, which isn't on
+# by default, every Open and Save dialog fails.
+rune = { git = "https://github.com/anomalyco/rune", rev = "fe9b5cfd5409a32d66958d3ecad4645197ae2c75", features = ["native-file-dialog"] }
+coremidi = "0.9.2"
+
+# Keep the firmware running at full speed in debug builds.
+[profile.dev.package.tr8s-emu]
+opt-level = 3
+
+# Its own workspace, so building the emulator never needs Rune.
+[workspace]
