@@ -6,6 +6,7 @@ pub mod card;
 pub mod cpu;
 pub mod decode;
 pub mod dsp;
+pub mod empty;
 mod exec;
 pub mod io;
 pub mod machine;

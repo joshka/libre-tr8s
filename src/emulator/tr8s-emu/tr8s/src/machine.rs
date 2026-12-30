@@ -35,11 +35,11 @@ pub struct Machine {
 pub const FLASH_SIZE: usize = 1 << 24;
 const APP1: usize = 0x6_0000;
 
-/// The boot flash as an update would leave it: `saved` (16 MB, or blank if there is none), with the
+/// The boot flash as an update would leave it: `saved` (16 MB, or an empty memory if there is none), with the
 /// image in the App1 partition. The firmware reads its version from the 64-byte trailer after the
 /// image, which isn't part of an image file, so the known one is rebuilt here.
 pub fn flash_for(image: &[u8], saved: Option<Vec<u8>>) -> Vec<u8> {
-    let mut f = saved.unwrap_or_default();
+    let mut f = saved.unwrap_or_else(crate::empty::flash);
     f.resize(FLASH_SIZE, 0xff);
     if APP1 + 0x60 + image.len() + 64 > FLASH_SIZE {
         return f;
