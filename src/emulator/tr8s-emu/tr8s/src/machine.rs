@@ -29,6 +29,10 @@ pub struct Machine {
     stand_ins: Option<(Vec<u8>, u64)>,
     led_outputs: Vec<u8>,
     irq_changes: Vec<(usize, bool)>,
+    /// Shorter turns for the cores than usual, to see what depends on them. It changes how soon one core sees the
+    /// other, and how often devices and SysTick are looked at.
+    #[cfg(feature = "probe")]
+    pub diagnostic_quantum: Option<std::num::NonZeroU8>,
 }
 
 /// Size of the boot SPI flash.
@@ -82,6 +86,8 @@ impl Machine {
         Machine {
             bus, cpu, now: 0, image_sha256, stand_ins: None,
             led_outputs: crate::front::find_led_table(image), irq_changes: vec![],
+            #[cfg(feature = "probe")]
+            diagnostic_quantum: None,
         }
     }
 
@@ -293,6 +299,8 @@ impl Machine {
     #[inline(always)]
     fn quantum<const SKIP: bool>(&mut self, end: u64, mut each: impl FnMut(&mut Cpu, &mut Bus)) {
         let interval = QUANTUM;
+        #[cfg(feature = "probe")]
+        let interval = self.diagnostic_quantum.map_or(interval, |q| u64::from(q.get()));
         let mut until = self.now + interval;
         if self.cpu.iter().all(Cpu::idle) {
             // Nothing can happen until the next timer or device event.

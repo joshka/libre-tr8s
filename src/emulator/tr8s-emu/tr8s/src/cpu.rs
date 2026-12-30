@@ -42,8 +42,23 @@ impl Bits {
     }
 }
 
+/// Alternative priority widths for controlled scheduling experiments.
+/// The width implemented in the target silicon is still an open question.
+#[cfg(feature = "probe")]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum PriorityBits {
+    #[default]
+    Four,
+    Five,
+}
 
+#[cfg_attr(feature = "probe", derive(Clone))]
 pub struct Cpu {
+    #[cfg(feature = "probe")]
+    pub(crate) private_log: Option<Vec<crate::probe::SystemAccess>>,
+    /// Configure before the first instruction, on both cores.
+    #[cfg(feature = "probe")]
+    pub priority_bits: PriorityBits,
     pub id: usize,
     /// r0-r15, then a sink for discarded results. r15 holds pc + 4 during execution.
     pub r: [u32; 17],
@@ -112,6 +127,10 @@ pub struct Cpu {
 impl Cpu {
     pub fn new(id: usize) -> Self {
         Cpu {
+            #[cfg(feature = "probe")]
+            private_log: None,
+            #[cfg(feature = "probe")]
+            priority_bits: PriorityBits::default(),
             id,
             r: [0; 17],
             pc: 0,
@@ -230,9 +249,19 @@ impl Cpu {
 
     /// Implemented high bits of each exception priority and BASEPRI.
     pub fn priority_mask(&self) -> u8 {
+        #[cfg(feature = "probe")]
+        if self.priority_bits == PriorityBits::Five {
+            return 0xf8;
+        }
         0xf0
     }
 
+    /// Latched priorities, without issuing a private bus read from a probe.
+    #[cfg(feature = "probe")]
+    #[inline]
+    pub fn scheduler_priorities(&self) -> [u8; 2] {
+        [self.prio[EXC_PENDSV], self.prio[EXC_SYSTICK]]
+    }
 
     pub fn write_special(&mut self, n: u32, mask: u8, x: u32) {
         match n {
@@ -414,6 +443,10 @@ impl Cpu {
 
     /// Branch to an EXC_RETURN value.
     pub fn exception_return(&mut self, bus: &mut Bus, ret: u32) {
+        #[cfg(feature = "probe")]
+        if let Some(journal) = &mut bus.probe {
+            journal.unstack = Some((ret, self.r[13], self.psp()));
+        }
         let n = self.ipsr;
         if let Some(at) = self.active.iter().rposition(|&a| a == n) {
             self.active.remove(at);
@@ -465,6 +498,11 @@ impl Cpu {
 
     #[cold]
     pub fn private_read(&mut self, addr: u32) -> u32 {
+        self.private_read_sized(addr, 4)
+    }
+
+    #[cold]
+    pub(crate) fn private_read_sized(&mut self, addr: u32, _size: u32) -> u32 {
         let word = addr & !3;
         let n = (word as usize & 0x7f) / 4;
         let result = match word {
@@ -516,6 +554,10 @@ impl Cpu {
             0xe000_0000..=0xe000_00ff => 1,
             _ => 0,
         };
+        #[cfg(feature = "probe")]
+        if let Some(log) = &mut self.private_log {
+            log.push(crate::probe::SystemAccess::Read(addr, _size, result));
+        }
         result
     }
 
@@ -525,6 +567,10 @@ impl Cpu {
 
     #[cold]
     pub fn private_write(&mut self, addr: u32, size: u32, v: u32) {
+        #[cfg(feature = "probe")]
+        if let Some(log) = &mut self.private_log {
+            log.push(crate::probe::SystemAccess::Write(addr, size, v));
+        }
         let word = addr & !3;
         // Priorities are byte-addressable.
         let first = match word {

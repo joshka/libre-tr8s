@@ -10,6 +10,7 @@ pub const BASE: u32 = 0x4000_4000;
 /// Changes are noted by blocks of this size.
 pub const BLOCK: usize = 0x1_0000;
 
+#[cfg_attr(feature = "probe", derive(Clone))]
 pub struct Flash {
     pub data: Vec<u8>,
     selected: Vec<u8>,
@@ -119,6 +120,7 @@ impl Flash {
     }
 }
 
+#[cfg_attr(feature = "probe", derive(Clone))]
 pub struct Controller {
     regs: [u32; 64],
     rx: VecDeque<u8>,

@@ -46,6 +46,8 @@ pub mod mac;
 pub mod machine;
 pub mod front;
 pub mod memory;
+#[cfg(feature = "probe")]
+pub mod probe;
 pub mod stand_ins;
 pub mod stretch;
 pub mod tail;

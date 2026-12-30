@@ -12,9 +12,21 @@ pub const RAM: [(&str, u32, u32); 4] = [
 
 const NONE: u32 = u32::MAX;
 
+/// Extra, initially unmapped page for local experiments in the emulator.
+/// No physical RAM is assumed at this address.
+#[cfg(feature = "probe")]
+pub const LAB_PAGE: std::ops::Range<u32> = 0x5fff_0000..0x6000_0000;
 
 /// All that an address can reach. RAM is here; every other address goes to `io`.
 pub struct Bus {
+    #[cfg(feature = "probe")]
+    pub(crate) probe: Option<crate::probe::Journal>,
+    #[cfg(feature = "probe")]
+    pub(crate) replay: Option<crate::probe::Image>,
+    #[cfg(feature = "probe")]
+    pub watch: Option<Box<crate::probe::Watch>>,
+    #[cfg(feature = "probe")]
+    pub guide: Option<crate::probe::Guide>,
     /// Backing store for every RAM region, back to back.
     mem: Vec<u8>,
     /// Offset into `mem` for each 64 KiB of address space, or NONE.
@@ -61,7 +73,17 @@ impl Bus {
             at += size;
         }
         let total = at as usize;
+        #[cfg(feature = "probe")]
+        let total = total + 65536;
         Bus {
+            #[cfg(feature = "probe")]
+            probe: None,
+            #[cfg(feature = "probe")]
+            replay: None,
+            #[cfg(feature = "probe")]
+            watch: None,
+            #[cfg(feature = "probe")]
+            guide: None,
             mem: vec![0; total + 8],
             map,
             cache: zeroed_cache(total / 2 + 4),
@@ -72,6 +94,17 @@ impl Bus {
             spare: Some(Box::new(Io::new())),
             who: (0, 0),
         }
+    }
+
+    /// Mount just the reserved page. The default board has no such mapping.
+    #[cfg(feature = "probe")]
+    pub fn mount_lab_page(&mut self) -> Result<(), &'static str> {
+        let slot = &mut self.map[(LAB_PAGE.start >> 16) as usize];
+        if *slot != NONE || self.probe.is_some() {
+            return Err("lab page is in use");
+        }
+        *slot = (self.mem.len() - 8 - 65536) as u32;
+        Ok(())
     }
 
     #[inline(always)]
@@ -89,8 +122,19 @@ impl Bus {
         if let Some(o) = self.at(pc) {
             let i = self.cache[o >> 1];
             let insn = if i.len != 0 { i } else { self.fill(pc, o) };
+            #[cfg(feature = "probe")]
+            if let Some(watch) = &mut self.watch {
+                watch.observe(self.who, pc, insn.len as u32, crate::probe::Access::Fetch);
+            }
             insn
         } else {
+            #[cfg(feature = "probe")]
+            if let Some(image) = &mut self.replay
+                && self.probe.as_ref().map_or(image.running, |p| p.candidate)
+                && let Some(insn) = image.fetch(pc)
+            {
+                return insn;
+            }
             Insn { op: Op::Undefined, len: 2, ..Insn::default() }
         }
     }
@@ -101,7 +145,8 @@ impl Bus {
         let hw1 = u16::from_le_bytes([self.mem[o], self.mem[o + 1]]);
         let hw2 = if is_wide(hw1) { u16::from_le_bytes([self.mem[o + 2], self.mem[o + 3]]) } else { 0 };
         let mut i = decode(pc, hw1, hw2);
-        if i.op == Op::LdrI && i.len == 2 {
+        // Probes are to see every access.
+        if cfg!(not(feature = "probe")) && i.op == Op::LdrI && i.len == 2 {
             i.ra = crate::skip::kind(&self.mem, o);
             if i.ra != 0 {
                 i.op = Op::LdrWait;
@@ -130,8 +175,16 @@ impl Bus {
 
     #[inline(always)]
     pub fn read32(&mut self, a: u32) -> u32 {
+        #[cfg(feature = "probe")]
+        if let Some(watch) = &mut self.watch {
+            watch.observe(self.who, a, 4, crate::probe::Access::Read);
+        }
         match self.at(a) {
             Some(o) => {
+                #[cfg(feature = "probe")]
+                if self.probe.as_mut().is_some_and(|p| !p.fits(a, 4)) {
+                    return 0;
+                }
                 u32::from_le_bytes(self.mem[o..o + 4].try_into().unwrap())
             }
             None => self.slow_read(a, 4),
@@ -139,8 +192,16 @@ impl Bus {
     }
     #[inline(always)]
     pub fn read16(&mut self, a: u32) -> u16 {
+        #[cfg(feature = "probe")]
+        if let Some(watch) = &mut self.watch {
+            watch.observe(self.who, a, 2, crate::probe::Access::Read);
+        }
         match self.at(a) {
             Some(o) => {
+                #[cfg(feature = "probe")]
+                if self.probe.as_mut().is_some_and(|p| !p.fits(a, 2)) {
+                    return 0;
+                }
                 u16::from_le_bytes(self.mem[o..o + 2].try_into().unwrap())
             }
             None => self.slow_read(a, 2) as u16,
@@ -148,6 +209,10 @@ impl Bus {
     }
     #[inline(always)]
     pub fn read8(&mut self, a: u32) -> u8 {
+        #[cfg(feature = "probe")]
+        if let Some(watch) = &mut self.watch {
+            watch.observe(self.who, a, 1, crate::probe::Access::Read);
+        }
         match self.at(a) {
             Some(o) => self.mem[o],
             None => self.slow_read(a, 1) as u8,
@@ -155,8 +220,16 @@ impl Bus {
     }
     #[inline(always)]
     pub fn write32(&mut self, a: u32, v: u32) {
+        #[cfg(feature = "probe")]
+        if let Some(watch) = &mut self.watch {
+            watch.observe(self.who, a, 4, crate::probe::Access::Write);
+        }
         match self.at(a) {
             Some(o) => {
+                #[cfg(feature = "probe")]
+                if self.probe.as_mut().is_some_and(|p| !p.save(a, &self.mem[o..o + 4])) {
+                    return;
+                }
                 self.mem[o..o + 4].copy_from_slice(&v.to_le_bytes());
                 self.wrote(o, 4);
             }
@@ -165,8 +238,16 @@ impl Bus {
     }
     #[inline(always)]
     pub fn write16(&mut self, a: u32, v: u16) {
+        #[cfg(feature = "probe")]
+        if let Some(watch) = &mut self.watch {
+            watch.observe(self.who, a, 2, crate::probe::Access::Write);
+        }
         match self.at(a) {
             Some(o) => {
+                #[cfg(feature = "probe")]
+                if self.probe.as_mut().is_some_and(|p| !p.save(a, &self.mem[o..o + 2])) {
+                    return;
+                }
                 self.mem[o..o + 2].copy_from_slice(&v.to_le_bytes());
                 self.wrote(o, 2);
             }
@@ -175,8 +256,16 @@ impl Bus {
     }
     #[inline(always)]
     pub fn write8(&mut self, a: u32, v: u8) {
+        #[cfg(feature = "probe")]
+        if let Some(watch) = &mut self.watch {
+            watch.observe(self.who, a, 1, crate::probe::Access::Write);
+        }
         match self.at(a) {
             Some(o) => {
+                #[cfg(feature = "probe")]
+                if self.probe.as_mut().is_some_and(|p| !p.save(a, &self.mem[o..o + 1])) {
+                    return;
+                }
                 self.mem[o] = v;
                 self.wrote(o, 1);
             }
@@ -199,6 +288,23 @@ impl Bus {
         if let Some((word, bit)) = Self::bit_band(a) {
             return self.read32(word) >> bit & 1;
         }
+        #[cfg(feature = "probe")]
+        if let Some(probe) = &mut self.probe {
+            if probe.candidate
+                && let Some(value) = self.replay.as_ref().and_then(|image| image.read(a, size as usize))
+            {
+                return value;
+            }
+            return probe.read(&self.io, a, size);
+        }
+        #[cfg(feature = "probe")]
+        if let Some(image) = &mut self.replay && image.mapped(a) {
+            if let Some(result) = image.read(a, size as usize) {
+                return result;
+            }
+            image.invalid.get_or_insert(a);
+            return 0;
+        }
         let mut io = self.lend_io();
         let v = io.read(self, a, size);
         self.spare = Some(std::mem::replace(&mut self.io, io));
@@ -211,6 +317,15 @@ impl Bus {
         if let Some((word, bit)) = Self::bit_band(a) {
             let old = self.read32(word);
             return self.write32(word, old & !(1 << bit) | (v & 1) << bit);
+        }
+        #[cfg(feature = "probe")]
+        if let Some(probe) = &mut self.probe {
+            return probe.write(&self.io, a, size, v);
+        }
+        #[cfg(feature = "probe")]
+        if let Some(image) = &mut self.replay && image.mapped(a) {
+            image.invalid.get_or_insert(a);
+            return;
         }
         let mut io = self.lend_io();
         io.write(self, a, size, v);

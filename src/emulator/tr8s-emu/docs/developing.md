@@ -9,6 +9,7 @@ Each crate is built on its own. Always use `--release` for tests, which otherwis
 
 ```sh
 (cd tr8s && cargo test --release)
+(cd tr8s && cargo test --release --features probe)    # with the hooks for debuggers
 (cd tr8s-app && cargo test --release)    # macOS
 (cd usb-device && make test)             # macOS; installs nothing
 ./check-files.sh                         # no firmware, dumps or sounds in the repository
@@ -71,6 +72,29 @@ fn utility_opens_its_menu() {
 For sound, first compare `--wav` with `--wav … --no-jit`. If they differ, the translator is at fault. If they match,
 narrow it down with `--dsp-log` for what the firmware asked, `--probe` for one value over time and `--dsp-trace` for
 the instructions. The report also names overflows and transfers that aren't understood.
+
+## Watching memory and trying single calls
+
+The `probe` feature is for programs that take the firmware apart. It isn't in the app or in a normal `tr8s`, because it
+slows every memory access and turns off the skipping of waits: then each instruction is seen, and takes its time.
+
+```toml
+tr8s-emu = { path = "../tr8s", features = ["probe"] }
+```
+
+| Hook | What it does |
+| --- | --- |
+| `bus.watch` | Counts or logs reads, writes and fetches in a range, with who made them. `run_traced` lets you look after each instruction |
+| `probe::call` | Runs one function on a copy of a core, reports what it changed, and undoes it. Devices are read from a snapshot and never written; a call that needs one we can't copy stops and says so |
+| `bus.stage_replay_at`, `probe::call_linked` | Put code of your own beside the firmware, and run it in place of a function |
+| `bus.guide` | What you know of the program's task scheduler, as two functions. Without it, a call that switches tasks is refused |
+| `diagnostic_quantum`, `priority_bits` | Change how the cores take turns, or how many priority bits they have, to see what depends on it |
+
+What you know about one firmware, such as its addresses, belongs in your program and not here. That's what
+`bus.guide` is for.
+
+If a new device should work in single calls, add it to `probe/devices.rs` too. After changing anything a probe touches, run
+`cargo test --release --features probe` as well as the usual tests.
 
 ## Adding a device
 

@@ -3,6 +3,7 @@
 use super::dma::Transfer;
 
 #[derive(Default)]
+#[cfg_attr(feature = "probe", derive(Clone))]
 pub struct Pl080 {
     regs: std::collections::BTreeMap<u32, u32>,
     /// Channels whose terminal-count interrupt is raised.
