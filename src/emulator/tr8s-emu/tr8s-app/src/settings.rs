@@ -2,8 +2,8 @@
 //! that is there while the choice isn't the usual one.
 
 use crate::theme::*;
-use crate::{App, usb_device};
-use rune::{Color, ColorScheme, Cx, El, Key, KeyEvent, SharedWindowSpec, Tx, WindowOptions, col, el, row};
+use crate::{App, files, usb_device};
+use rune::{Color, ColorScheme, Cx, El, Key, KeyEvent, SharedWindowSpec, Titlebar, Tx, WindowOptions, col, el, row};
 
 pub const LABELS_OFF: &str = "key labels off";
 pub const USB_SOUND: &str = "sound to USB";
@@ -15,12 +15,22 @@ const LIGHT: &str = "light window";
 const DARK: &str = "dark window";
 
 const WINDOW: &str = "settings";
-const SIZE: (f32, f32) = (560.0, 640.0);
+const SIZE: (f32, f32) = (680.0, 480.0);
+const BAR: f32 = 56.0;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Tab {
+    #[default]
+    General,
+    Files,
+    Sound,
+}
 
 /// What the Settings window shows and nothing else keeps.
 #[derive(Default)]
 pub struct Settings {
     open: bool,
+    pub tab: Tab,
     pub scheme: ColorScheme,
     pub start_silent: bool,
     pub start_usb: bool,
@@ -56,15 +66,23 @@ impl App {
 
     pub fn settings_window(&mut self) -> SharedWindowSpec<App> {
         self.settings.usb_device = usb_device::installed();
+        if self.run.is_some() && !self.form_open {
+            self.form = self.files.clone();
+        }
         let mut options = WindowOptions::default();
         options.resizable = false;
         SharedWindowSpec::new(WINDOW, "Settings", SIZE, view)
             .options(options)
             .fit_content_height()
             .centered()
+            .titlebar(Titlebar::new(BAR))
             .on_key(key_down)
             .on_open_failed(|s: &mut App, why, _| s.say(format!("Couldn't open Settings: {why}")))
             .on_close(|s: &mut App, _| s.settings.open = false)
+    }
+
+    fn show_tab(&mut self, tab: Tab) {
+        self.settings.tab = tab;
     }
 
     fn set_scheme(&mut self, scheme: ColorScheme) {
@@ -119,38 +137,90 @@ fn key_down(_: &mut App, event: &KeyEvent, tx: &mut Tx) -> bool {
 
 fn view(app: &App, cx: &mut Cx<App>) -> El {
     let ui = Ui::new(app.dark(cx.system_dark()));
+    let tab = |name, tab| (name, app.settings.tab == tab, tab);
+    let tabs = choice(ui, "Settings", true, [tab("General", Tab::General), tab("Files", Tab::Files), tab("Sound", Tab::Sound)], App::show_tab);
+    let page = match app.settings.tab {
+        Tab::General => general(app, ui),
+        Tab::Files => files(app, ui),
+        Tab::Sound => sound(app, ui),
+    };
+    col()
+        .w_full()
+        .fill(ui.well)
+        .on_drop_files(|s: &mut App, paths, _| {
+            s.settings.tab = Tab::Files;
+            for path in paths {
+                s.place(&path, None);
+            }
+        })
+        // The window's own buttons are at its left end.
+        .child(row().w_full().h(BAR).center().fill(ui.chrome).window_drag().child(tabs))
+        .child(hrule(ui))
+        .child(page.w_full().px(28.0).pt(24.0).gap(28.0))
+        // What the main window says, which may be covered. There is always room for it, so nothing jumps.
+        .child(row().w_full().h(52.0).px(28.0).center_y().role("status").children(app.message.as_ref().map(|(m, _)| para(m.clone(), SMALL, ui.ink))))
+}
+
+fn general(app: &App, ui: Ui) -> El {
+    let scheme = |name, scheme| (name, app.settings.scheme == scheme, scheme);
+    let page = col().child(group(ui, "Window", vec![
+        line(ui, "Appearance", "", Some(choice(
+            ui,
+            "Appearance",
+            true,
+            [scheme("System", ColorScheme::System), scheme("Light", ColorScheme::Light), scheme("Dark", ColorScheme::Dark)],
+            App::set_scheme,
+        ))),
+        switch(ui, "Show keys on the panel", "A yellow label on every control, as with ⌘K.", app.labels, true, |s, _| s.toggle_labels()),
+    ]));
+    let saved = match &app.folder {
+        Some(_) => line(
+            ui,
+            "What the emulator keeps",
+            "What you store with WRITE, imported samples and these settings.",
+            Some(button(ui, "Show in Finder", false, |s: &mut App, tx| s.show_folder(tx))),
+        ),
+        None => line(ui, "Nothing is kept", "Saving is off (--no-save), so these settings last until you quit.", None),
+    };
+    page.child(group(ui, "Saved on this Mac", vec![saved]))
+}
+
+/// The same choices as the form in the main window. They wait for a restart, which would lose edits.
+fn files(app: &App, ui: Ui) -> El {
+    let running = app.run.is_some();
+    let changed = app.form != app.files;
+    let mut foot = row().w_full().min_h(28.0).center_y().gap(8.0);
+    let note = if running && changed { "Restarting loses edits that you haven't stored with WRITE." } else { "You can also drop files here. They are remembered for next time." };
+    foot = foot.child(col().grow(1.0).flex_basis(0.0).min_w(0.0).child(para(note, SMALL, ui.dim)));
+    if running && changed {
+        foot = foot.child(button(ui, "Undo Changes", false, |s: &mut App, _| s.form = s.files.clone()));
+    }
+    if app.form.firmware.is_some() && (changed || !running) {
+        foot = foot.child(button(ui, if running { "Restart With These" } else { "Start" }, true, |s: &mut App, _| s.start_form()));
+    }
+    let slots = files::SLOTS.into_iter().map(|slot| files::slot_row(app, ui, slot)).collect();
+    col()
+        .child(col().w_full().gap(12.0).child(group(ui, "Files the TR-8S runs from", slots)).child(foot))
+        .child(group(ui, "Samples you don't have", vec![switch(
+            ui,
+            "Play stand-ins for missing samples",
+            "Some drums, such as the 909 cymbals, are recordings from the samples file. If it lacks one, a made-up sound plays; with this off, that drum is silent. A change takes effect when the TR-8S restarts.",
+            app.stand_ins,
+            true,
+            App::set_stand_ins,
+        )]))
+}
+
+fn sound(app: &App, ui: Ui) -> El {
     let s = &app.settings;
-    let scheme = |name, scheme| (name, s.scheme == scheme, scheme);
     let to_usb = app.usb_sound;
+    let from_mac = app.from_mac.is_some() || app.opening_from_mac.is_some();
     let usb_note = if s.usb_device {
         "The USB audio device has a channel for each drum, for recording in a music program."
     } else {
         "To send it to a music program, install the USB audio device first: run “make install” in the emulator's usb-device folder."
     };
-    let folder = match &app.folder {
-        Some(_) => "What you store with WRITE, imported samples and these settings.",
-        None => "Saving is off (--no-save), so these settings last until you quit.",
-    };
-    let mut kept = vec![line(ui, "Kits and patterns", folder, None)];
-    if app.folder.is_some() {
-        kept = vec![line(ui, "Kits and patterns", folder, Some(button(ui, "Show in Finder", false, |s: &mut App, tx| s.show_folder(tx))))];
-    }
     col()
-        .w_full()
-        .px(20.0)
-        .py(20.0)
-        .gap(20.0)
-        .fill(ui.well)
-        .child(group(ui, "Window", vec![
-            line(ui, "Appearance", "", Some(choice(
-                ui,
-                "Appearance",
-                true,
-                [scheme("System", ColorScheme::System), scheme("Light", ColorScheme::Light), scheme("Dark", ColorScheme::Dark)],
-                App::set_scheme,
-            ))),
-            switch(ui, "Show keys on the panel", "A yellow label on every control, as with ⌘K.", app.labels, true, |s, _| s.toggle_labels()),
-        ]))
         .child(group(ui, "Sound", vec![
             switch(ui, "Play sound when the app starts", "The loudspeaker button turns it on and off at any time.", !s.start_silent, true, |s, on| s.set_start_silent(!on)),
             line(ui, "Play through", usb_note, Some(choice(
@@ -163,11 +233,11 @@ fn view(app: &App, cx: &mut Cx<App>) -> El {
             switch(ui, "Also play on this Mac", "While sound goes to USB.", app.also, to_usb, |s, _| s.toggle_also()),
             switch(
                 ui,
-                "Stand-in samples",
-                "Made-up sounds for recordings that your sample dump lacks. A change takes effect when the TR-8S restarts.",
-                app.stand_ins,
-                true,
-                App::set_stand_ins,
+                "Take sound from music programs",
+                "They play to the USB audio device, and you hear it with the drums. macOS asks for the microphone. Off again at the next start.",
+                from_mac,
+                s.usb_device && app.run.is_some() || from_mac,
+                App::set_from_mac,
             ),
         ]))
         .child(group(ui, "USB", vec![switch(
@@ -178,26 +248,25 @@ fn view(app: &App, cx: &mut Cx<App>) -> El {
             !to_usb,
             App::set_start_usb,
         )]))
-        .child(group(ui, "Saved on this Mac", kept))
 }
 
 fn group(ui: Ui, title: &str, lines: Vec<El>) -> El {
     let mut card = col().w_full().radius(8.0).fill(ui.chrome).border(1.0, ui.rule);
     for (n, line) in lines.into_iter().enumerate() {
         if n > 0 {
-            card = card.child(el().w_full().px(14.0).child(hrule(ui)));
+            card = card.child(el().w_full().px(16.0).child(hrule(ui)));
         }
         card = card.child(line);
     }
-    col().w_full().gap(8.0).child(t(title, STRONG, ui.ink)).child(card)
+    col().w_full().gap(10.0).child(t(title, STRONG, ui.ink)).child(card)
 }
 
 fn line(ui: Ui, name: &str, about: &str, control: Option<El>) -> El {
-    let mut words = col().grow(1.0).flex_basis(0.0).min_w(0.0).gap(2.0).child(t(name, BODY, ui.ink));
+    let mut words = col().grow(1.0).flex_basis(0.0).min_w(0.0).gap(4.0).child(t(name, BODY, ui.ink));
     if !about.is_empty() {
         words = words.child(para(about, SMALL, ui.dim));
     }
-    row().w_full().min_h(44.0).px(14.0).py(9.0).gap(20.0).center_y().child(words).children(control)
+    row().w_full().min_h(52.0).px(16.0).py(12.0).gap(24.0).center_y().child(words).children(control)
 }
 
 /// A line that turns something on or off, wherever it is clicked.
@@ -272,6 +341,26 @@ mod tests {
     }
 
     #[test]
+    fn files_wait_for_a_restart_and_follow_the_ones_that_run() {
+        use crate::recent::Files;
+        let (Some(image), Some(samples)) = (crate::tests::image(), crate::tests::local("sample-flash.bin")) else { return };
+        let mut app = App::new();
+        app.sound = false;
+        app.open(std::slice::from_ref(&image));
+        let alone = Files { firmware: Some(image), ..Default::default() };
+        assert_eq!(app.form, alone);
+        app.settings_window();
+        app.place(&samples, Some(files::Slot::Samples));
+        assert!(app.nor.is_none() && app.files == alone, "nothing changes before the restart");
+        app.start_form();
+        assert!(app.nor.is_some() && app.form == app.files && app.files != alone);
+        // Opened elsewhere while Settings is open.
+        app.files.samples = None;
+        app.restart();
+        assert_eq!(app.form, alone);
+    }
+
+    #[test]
     fn choosing_where_sound_goes_does_not_turn_it_on() {
         let mut app = App::new();
         app.toggle_sound();
@@ -279,8 +368,5 @@ mod tests {
         assert!(app.usb && app.usb_sound && app.output().is_none());
         app.send_sound_to_usb(false);
         assert!(!app.usb_sound && app.output().is_none());
-        // The menu's item does, as it says "Play".
-        app.toggle_usb_sound();
-        assert_eq!(app.output(), Some(To::Usb));
     }
 }

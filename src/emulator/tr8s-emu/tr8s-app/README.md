@@ -33,7 +33,7 @@ The first pattern shows after about three seconds.
 | Panel | Click buttons, drag knobs and faders. ⌘K shows each control's key; ⌘L or a right-click holds a button down |
 | Toolbar | Pause, restart, sound, recording, and how much of the full sound quality the Mac manages |
 | File menu | Open files, change the three it runs from, or open recent ones again; save a recording, an SD card or a memory dump |
-| Device menu | Restart, sound and where it goes, USB, EXT IN, SD cards, stand-ins for missing samples |
+| Device menu | Restart, sound on or off, USB, EXT IN, SD cards, recording |
 | Inspector (⌥⌘I) | **Run:** files, speed, sound, and whether your changes are saved. **MIDI:** ports, traffic and trigger pulses. **Core 1:** the firmware's own messages. **Registers:** hardware we have no model of |
 
 The emulator guide explains each part: [keyboard](../README.md#keyboard), [MIDI](../README.md#midi-in),
@@ -42,8 +42,7 @@ The emulator guide explains each part: [keyboard](../README.md#keyboard), [MIDI]
 
 ## Settings
 
-TR-8S Emulator > Settings… (⌘,) has what the app remembers for the next start. The menus and the toolbar change the same
-things, except what happens as the app starts.
+TR-8S Emulator > Settings… (⌘,) has what the app remembers for the next start. It has three tabs: General, Files and Sound.
 
 | Setting | What it does |
 | --- | --- |
@@ -52,7 +51,9 @@ things, except what happens as the app starts.
 | Play sound when the app starts | Off starts it silent |
 | Play through | This Mac, or the [USB audio device](../README.md#live-usb-audio) once that is installed |
 | Also play on this Mac | While sound goes to USB |
-| Stand-in samples | Made-up sounds for recordings that the sample dump lacks. A change waits for the next restart |
+| Firmware, kits and patterns, samples | The three files that ⇧⌘O shows. A change waits for Restart With These |
+| Play stand-ins for missing samples | Some drums, such as the 909 cymbals, are recordings. For those that the sample dump lacks, plays made-up sounds; off leaves them silent. A change waits for the next restart |
+| Take sound from music programs | Lets them [play into the TR-8S](../docs/usb-sound.md#play-into-the-tr-8s). Off again at the next start |
 | Connect USB when the app starts | As `--usb` does |
 
 With `--no-save` it starts with the usual settings, and changes last until you quit.
