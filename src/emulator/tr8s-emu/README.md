@@ -5,7 +5,7 @@ sounds, presets or keys are here.
 
 - `tr8s/`: the emulator. A Rust library, the `tr8s` command and tests.
 - `tr8s-app/`: a Mac app around it, showing the front panel. Uses [Rune](https://github.com/anomalyco/rune).
-- `usb-device/`: a Mac sound device that takes the emulator's [live USB audio](#live-usb-audio).
+- `usb-device/`: a Mac sound device that carries the emulator's [live USB audio](#live-usb-audio) both ways.
 
 | Page | For |
 | --- | --- |
@@ -114,7 +114,7 @@ fault](docs/developing.md#finding-a-fault) says how to use one.
 | SD card | controller and card modelled; an image file or a blank card, changed only in memory until saved |
 | EXT IN | a WAV file or, in the app, the Mac's sound input goes where DSP2 reads the sockets; the DSPs do the knob, MONO, side chain and effects. Full scale is a guess |
 | USB: enumeration, MIDI both ways | modelled, with a simulated computer on the cable; its MIDI is joined to the Mac as virtual ports |
-| USB audio, 14 channels to the computer and 8 back | DSP5 makes and takes the channels; how they cross the cable is simplified. To a WAV file, or live to a Mac sound device. What the Mac plays to the TR-8S has no option yet |
+| USB audio, 14 channels to the computer and 8 back | DSP5 makes and takes the channels; how they cross the cable is simplified. To a WAV file, or live to and from a Mac sound device |
 
 The LCD's 5×7 letters are ours, as the real ones are inside the display. Colours of single-colour lights
 were read off photos. Details: [hardware notes](docs/hardware.md).
@@ -245,12 +245,13 @@ tr8s boot IMAGE 9000 --flash … --nor … --at 4000:tap:UTILITY --at 4300:turn:
     --at 4700:turn:0:1 --at 4900:tap:ENTER --at 5100:tap:UTILITY --at 5500:tap:START --usb-wav drums.wav:5400
 ```
 
-`--at MS:usb-audio:2` changes to stereo and `usb-audio:0` stops it. What a computer plays to the TR-8S works in the
-library (`dsp.audio.usb.play`) but has no option yet.
+`--at MS:usb-audio:2` changes to stereo and `usb-audio:0` stops it. What a computer plays to the TR-8S works [in
+the app](#sound-from-a-music-program) and the library (`dsp.audio.usb.play`), but `tr8s` has no option for it.
 
 #### Live USB audio
 
-For the 14 channels in a music program as they are played, install the emulator's sound device once:
+For the 14 channels in a music program as they are played, or to play to the TR-8S from one, install the emulator's
+sound device once:
 
 ```sh
 cd usb-device
@@ -272,6 +273,26 @@ plays on this Mac and the app says why.
 
 This adds under 0.1% of a core. The emulator itself needs about a whole core at full quality; with less it lowers the
 quality of all channels alike, as the toolbar then says.
+
+##### Sound from a music program
+
+Choose Device > Take Sound From Music Programs in the app, and play to the output “TR-8S (emulator)” in the music program,
+at 96 kHz. This connects USB if needed, and works wherever the TR-8S's own sound goes. The first time, macOS asks whether
+the app may use the microphone, as it does for any device that can be recorded. No microphone is opened. If the app was
+refused before, allow it in System Settings > Privacy & Security > Microphone.
+
+| Output channels | Go to |
+| --- | --- |
+| 1, 2 | MIX OUT, with the drums, so the Mac's loudspeakers and Record Sound have them |
+| 3–8 | ASSIGN OUT 1 to 6, which the app doesn't play |
+
+As in a TR-8S, none of it goes back over USB, so a recording of the 14 channels has only the drums. While sound goes to
+USB, choose Device > Also Play on This Mac to hear both. It arrives some 20 ms late, plus the sound kept ready. The
+app turns loud sound down as a whole, so if the drums get quiet, turn the music program down. Unlike sending,
+this is off again at the next start.
+
+A device installed before this was added only sends, and the app says so: run `make install` again. The device keeps its
+name and ID, so projects that record from it still find it.
 
 #### usbdiag
 

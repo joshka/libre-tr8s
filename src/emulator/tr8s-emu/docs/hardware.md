@@ -151,7 +151,8 @@ Not modelled: packets, so that the computer gets each sample at once and never l
 tenths of a millisecond; the computer's clock.
 
 **On the Mac.** In the app, the 14 channels can go to a sound device for other programs, `usb-device`. Its clock then
-sets the pace, as a computer's doesn't with a real TR-8S.
+sets the pace, as a computer's doesn't with a real TR-8S. The 8 channels come from the same device. They wait 20 ms, as
+EXT IN's do, and are cut to fit when the DSPs run only part of their samples.
 
 ## SD card
 

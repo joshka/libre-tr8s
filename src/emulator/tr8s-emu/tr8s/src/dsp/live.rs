@@ -238,7 +238,7 @@ impl<'a> Round<'a> {
             (std::slice::from_raw_parts_mut(self.cores.add(2 * pair), 2), std::slice::from_raw_parts_mut(self.shared.add(2 * pair), 2))
         };
         if pair == PAIRS - 1 {
-            unsafe { (*self.usb).before(&mut shared[1].usb) };
+            unsafe { (*self.usb).before(now, &mut shared[1].usb) };
         }
         if pair == 0 {
             unsafe { (*self.player).sample(self.batch.mem, self.store, cores, shared) };

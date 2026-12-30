@@ -32,6 +32,7 @@ use std::sync::mpsc::{Receiver, channel};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use theme::*;
+use usb_device::FromMac;
 use tr8s_emu::card::{self, Card};
 use tr8s_emu::front;
 use tr8s_emu::memory::{self, Memory};
@@ -162,6 +163,11 @@ pub struct App {
     told_mix_only: bool,
     /// Whether the loudspeakers play too while it does.
     also: bool,
+    /// What other Mac programs play to the TR-8S over USB, if it takes that. It goes on when the machine
+    /// starts again.
+    from_mac: Option<FromMac>,
+    /// The same while it gets ready, which waits for the permission to use sound inputs.
+    opening_from_mac: Option<Receiver<Result<FromMac, String>>>,
     /// The last recording, and its playback while that lasts.
     take: Option<Take>,
     player: Option<sound::Player>,
@@ -210,6 +216,8 @@ impl App {
             usb_sound: false,
             told_mix_only: false,
             also: false,
+            from_mac: None,
+            opening_from_mac: None,
             take: None,
             player: None,
             menu: None,
@@ -444,6 +452,9 @@ impl App {
         if self.usb {
             engine.send(Command::Usb(true));
         }
+        if self.from_mac.is_some() {
+            engine.send(Command::FromMac(self.from_mac.clone()));
+        }
         // A latched button is down as the power comes on, as if someone held it.
         self.hands.keep_latches();
         for id in self.hands.latches() {
@@ -598,6 +609,47 @@ impl App {
             self.send(Command::Sound(self.output()));
             self.remember(USB_SOUND, false);
         }
+        if !self.usb {
+            self.stop_from_mac();
+        }
+    }
+
+    /// Lets other Mac programs play to the TR-8S, or stops that. Like `listen`, only this makes macOS ask
+    /// for the microphone.
+    fn toggle_from_mac(&mut self) {
+        if self.from_mac.is_some() {
+            return self.stop_from_mac();
+        }
+        let (tx, rx) = channel();
+        self.opening_from_mac = Some(rx);
+        std::thread::spawn(move || drop(tx.send(FromMac::open())));
+    }
+
+    fn stop_from_mac(&mut self) {
+        // One that is still opening closes again once nobody waits for it.
+        self.opening_from_mac = None;
+        if self.from_mac.take().is_some() {
+            self.send(Command::FromMac(None));
+        }
+    }
+
+    /// Passes on what other Mac programs play once that has got ready. Says whether anything changed.
+    fn check_from_mac(&mut self) -> bool {
+        let Some(Ok(opened)) = self.opening_from_mac.as_ref().map(Receiver::try_recv) else { return false };
+        self.opening_from_mac = None;
+        match opened {
+            Ok(from) => {
+                if !self.usb {
+                    self.usb = true;
+                    self.send(Command::Usb(true));
+                }
+                self.send(Command::FromMac(Some(from.clone())));
+                self.from_mac = Some(from);
+                self.say(format!("Music programs can play to the output “{}”, channels 1 and 2. Turn them down there if they drown the drums.", usb_device::NAME));
+            }
+            Err(why) => self.say(format!("Couldn't take sound over USB: {why}.")),
+        }
+        true
     }
 
     /// Takes a restart, as the firmware lists its recordings only as it starts.
@@ -642,6 +694,8 @@ impl App {
             usb: self.usb,
             usb_sound: self.usb_sound,
             also: self.also,
+            from_mac: self.from_mac.is_some(),
+            opening_from_mac: self.opening_from_mac.is_some(),
             plugged: self.plug.is_some(),
             opening: self.opening.is_some(),
             recording: self.frame.recording.is_some(),
@@ -734,7 +788,8 @@ fn poll(app: &mut App, _: f64, tx: &mut Tx) -> bool {
         tx.wake_after(Duration::from_millis(100));
     }
     changed |= app.check_input();
-    if app.opening.is_some() {
+    changed |= app.check_from_mac();
+    if app.opening.is_some() || app.opening_from_mac.is_some() {
         tx.wake_after(Duration::from_millis(100));
     }
     match app.saving.as_ref().map(Receiver::try_recv) {
@@ -928,6 +983,8 @@ struct Menu {
     usb: bool,
     usb_sound: bool,
     also: bool,
+    from_mac: bool,
+    opening_from_mac: bool,
     plugged: bool,
     opening: bool,
     recording: bool,
@@ -1010,6 +1067,10 @@ fn menus(state: Menu) -> Vec<MenuItem<App>> {
             .id("also")
             .menu("Device")
             .enabled(running && state.sound && state.usb_sound),
+        MenuItem::new(if state.from_mac { "Stop Taking Sound From Music Programs" } else { "Take Sound From Music Programs" }, |s: &mut App, _| s.toggle_from_mac())
+            .id("from-mac")
+            .menu("Device")
+            .enabled(running && !state.opening_from_mac),
         MenuItem::new("Play WAV File Into EXT IN…", |_: &mut App, tx| ext_in_dialog(tx)).id("ext-in-file").menu("Device").enabled(running),
         MenuItem::new("Use Mac Sound Input for EXT IN", |s: &mut App, _| s.listen()).id("ext-in-live").menu("Device").enabled(running && !state.opening),
         MenuItem::new("Unplug EXT IN", |s: &mut App, _| s.plug(None)).id("ext-in-out").menu("Device").enabled(state.plugged),
@@ -1219,6 +1280,7 @@ fn still(app: &mut App, script: &[(u64, &[Command])], end: u64) {
                 Command::Record(on) => Command::Record(on),
                 Command::Sound(on) => Command::Sound(on),
                 Command::Also(on) => Command::Also(on),
+                Command::FromMac(ref from) => Command::FromMac(from.clone()),
             });
         }
     }
@@ -1963,6 +2025,65 @@ pub mod tests {
         assert!(!r.frame().mix_only, "{}", r.frame().text());
         run(&mut r, 5000);
         assert!(!r.frame().mix_only);
+    }
+
+    #[test]
+    fn what_a_mac_program_plays_is_heard_and_leaves_usb_alone() {
+        let Some(image) = image() else { return };
+        let mut r = Runner::new(&Media::firmware(std::fs::read(&image).unwrap()).unwrap());
+        r.run_until(4000);
+        let (from, ring) = FromMac::synthetic();
+        r.apply(Command::Usb(true));
+        r.apply(Command::FromMac(Some(from)));
+        let mut n = 0u32;
+        let mut heard = |r: &mut Runner, to| {
+            r.apply(Command::Sound(Some(to)));
+            let mut peaks = [0f32; 2];
+            for ms in 0..1500 {
+                // A tone on the first channel only.
+                ring.put(&std::array::from_fn::<[f32; 8], 96, _>(|i| [0.1 * ((n + i as u32) as f32 * std::f32::consts::TAU / 96.0).sin(), 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]));
+                n = (n + 96) % 9600;
+                if ms == 1000 {
+                    r.apply(Command::Record(true));
+                }
+                r.sound_step();
+            }
+            r.apply(Command::Record(false));
+            for s in r.take.take().unwrap().iter() {
+                peaks = [peaks[0].max(s[0].abs()), peaks[1].max(s[1].abs())];
+            }
+            peaks
+        };
+        for to in [To::Speakers, To::Usb] {
+            let [left, right] = heard(&mut r, to);
+            println!("{to:?}: {left} {right}");
+            assert!(left > 0.01 && right < 0.002, "{to:?}: {left} {right}");
+            assert!(r.details().from_mac.unwrap() > 0.09);
+        }
+        r.apply(Command::FromMac(None));
+        assert!(r.m.bus.io.dsp.audio.usb.from_computer > 0, "the 14 channels go on");
+        let [left, _] = heard(&mut r, To::Speakers);
+        assert!(left < 0.002 && r.details().from_mac.is_none(), "{left}");
+        assert_eq!(r.m.bus.io.dsp.audio.usb.from_computer, 0);
+    }
+
+    #[test]
+    fn mac_programs_are_cut_off_when_the_cable_is_pulled() {
+        let mut app = App::new();
+        let ready = |app: &mut App, what| {
+            let (tx, rx) = channel();
+            app.opening_from_mac = Some(rx);
+            assert!(!app.check_from_mac() && app.menu_state().opening_from_mac);
+            tx.send(what).unwrap();
+            assert!(app.check_from_mac() && !app.menu_state().opening_from_mac);
+        };
+        ready(&mut app, Ok(FromMac::synthetic().0));
+        assert!(app.usb && app.menu_state().from_mac);
+        app.toggle_usb();
+        assert!(!app.usb && !app.menu_state().from_mac);
+        // Refused: the cable stays as it was.
+        ready(&mut app, Err("no".into()));
+        assert!(!app.usb && !app.menu_state().from_mac && app.message.as_ref().unwrap().0.contains("no"));
     }
 
     /// macOS slows a real-time thread to a crawl if it works too long without a pause.

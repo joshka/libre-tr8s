@@ -315,7 +315,7 @@ impl Dsp {
         }
         while audio.at < until {
             audio.player.sample(&self.mem, store, &audio.cores, &mut audio.shared);
-            audio.usb.before(&mut audio.shared[DSPS - 1].usb);
+            audio.usb.before(audio.at, &mut audio.shared[DSPS - 1].usb);
             plug(&mut audio.shared[ext_in::DSP], audio.ext_in.next(audio.at));
             for n in 0..DSPS {
                 for (from, sent) in audio.sent.iter().enumerate() {
