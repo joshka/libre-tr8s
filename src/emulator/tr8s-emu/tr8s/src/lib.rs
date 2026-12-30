@@ -3,5 +3,6 @@
 
 pub mod card;
 pub mod decode;
+pub mod dsp;
 pub mod io;
 pub mod front;
