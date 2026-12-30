@@ -112,7 +112,7 @@ const USB_POWER: usize = 2;
 const DMA_BASE: [u32; 2] = [0x4000_1000, 0x4003_0000];
 
 /// The usual CRC-32, which the firmware's stores are checked with.
-pub(crate) fn crc32(bytes: &[u8]) -> u32 {
+pub fn crc32(bytes: &[u8]) -> u32 {
     !bytes.iter().fold(!0, |crc, &b| feed_crc(crc, 1, b.into()))
 }
 

@@ -38,6 +38,7 @@ The app's Help menu opens those marked *.
 | [Changes](CHANGELOG.md) | What is new in each version |
 | [Debugging and extending](docs/developing.md) | Tests, finding a fault, adding a device or instruction |
 | [Hardware notes](docs/hardware.md) | What we learned about the TR-8S itself |
+| [Kits, samples and memory dumps](docs/memory-formats.md) | What is in the two memory files, byte by byte |
 
 The app needs macOS. The `tr8s` command is developed on a Mac with Apple silicon, where the DSPs run as native code. Elsewhere
 it falls back to an interpreter, which is slower and gives the same sound.
@@ -64,7 +65,8 @@ Two dumps of your own TR-8S are optional:
 | `--nor FILE` | the recorded sounds, from the first 11 MB or more of the sample flash | made-up sounds stand in |
 
 Without files the app asks for them. They can also be opened with ⌘O or dropped on the window. Dumps are copied into memory
-and never written back; what you store on the TR-8S goes to [a file of its own](#saving).
+and never written back; what you store on the TR-8S goes to [a file of its own](#saving). [Kits, samples and memory
+dumps](docs/memory-formats.md) says what is in them.
 
 ### Keyboard
 
