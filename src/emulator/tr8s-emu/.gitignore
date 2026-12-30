@@ -1,0 +1,11 @@
+# Your own firmware and dumps. Never commit these.
+/files/
+*.bin
+*.img
+*.wav
+*.tr8smem
+*.tr8s
+
+target/
+build/
+.DS_Store

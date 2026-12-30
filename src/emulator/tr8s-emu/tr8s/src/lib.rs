@@ -1,0 +1,4 @@
+//! Runs the TR-8S's own firmware: both processor cores and the sound DSPs, with models of the chips
+//! around them.
+
+pub mod decode;
