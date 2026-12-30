@@ -150,6 +150,14 @@ cargo run -- "$IMAGE" --flash "$FLASH" --snap panel.png
 
 Without `--snap` the app plays through the Mac's speakers.
 
+## Giving it a new version
+
+Set `version` in `tr8s-app/Cargo.toml` and `tr8s/Cargo.toml`, which stay the same, build both so that their `Cargo.lock`
+follows, and add a section to [CHANGELOG.md](../CHANGELOG.md). Raise the middle number for something new to use, and the last
+for fixes only. `make` in `tr8s-app` puts the version in the app and adds the build: how many commits there were, and the
+last one. `+changes` after it means that some weren't committed. Under `cargo run` it says “development build” instead.
+The sound device in `usb-device` has a version of its own, as it is installed apart from the app.
+
 ## Writing down what you find
 
 - A fact about the hardware goes in the [hardware notes](hardware.md), marked **confirmed**, **likely** or **guess**, with a test

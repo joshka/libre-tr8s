@@ -137,7 +137,7 @@ impl App {
     pub fn let_go(&mut self) {
         self.hands.shift = false;
         self.change(|h| h.retain(|h| h.0.stays()));
-        if self.pad_down {
+        if self.pad_down && !self.held(PAD) {
             self.pad(0);
         }
     }
@@ -161,6 +161,12 @@ impl App {
     /// Presses a button whatever the toolbar's lock is set to, which is meant for the user.
     pub fn hold_by(&mut self, by: By, id: u8) {
         self.change(|h| h.push((by, id)));
+    }
+
+    /// Hits the pad as hard as this, until `release_by`.
+    pub fn hit_pad(&mut self, by: By, force: u8) {
+        self.hands.holds.push((by, PAD));
+        self.pad(force);
     }
 
     pub fn release_by(&mut self, by: By, id: u8) {

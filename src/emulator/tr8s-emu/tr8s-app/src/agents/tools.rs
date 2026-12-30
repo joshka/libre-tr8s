@@ -5,7 +5,7 @@
 
 use super::Door;
 use crate::engine::{Command, Frame, Slot, Take, bytes};
-use crate::hands::By;
+use crate::hands::{By, PAD};
 use crate::input::Plug;
 use crate::{App, BLANK_CARD, lcd, log, sound, usb_device};
 use rune::ColorScheme;
@@ -28,6 +28,7 @@ const LONGEST: u64 = 60_000;
 const MOST_STEPS: usize = 500;
 const MOST_READ: u64 = 4096;
 const MOST_MIDI: usize = 1024;
+const MOST_LOG: usize = 32 << 10;
 
 const GUIDES: [(&str, &str, &str); 6] = [
     ("combinations", "every function that takes two buttons together, from Roland's manual", include_str!("../../../docs/key-combinations.md")),
@@ -89,7 +90,7 @@ pub fn list() -> Value {
                 "type": "object",
                 "properties": {
                     "press": buttons, "hold": buttons, "release": buttons,
-                    "turn": { "enum": ["VALUE", "TEMPO"] }, "by": { "type": "integer", "minimum": -1000, "maximum": 1000 },
+                    "turn": { "type": "string", "enum": ["VALUE", "TEMPO"] }, "by": { "type": "integer", "minimum": -1000, "maximum": 1000 },
                     "set": { "type": "string" }, "to": { "type": "integer", "minimum": 0, "maximum": 255 },
                     "pad": { "type": "integer", "minimum": 1, "maximum": 255 },
                     "ms": { "type": "integer", "minimum": 1, "maximum": LONGEST },
@@ -116,7 +117,7 @@ pub fn list() -> Value {
                 "start_with_usb": { "type": "boolean" },
                 "stand_ins": { "type": "boolean", "description": "Plays made-up sounds for recordings that the sample dump lacks" },
                 "show_keys": { "type": "boolean", "description": "Yellow labels with each control's key" },
-                "appearance": { "enum": ["system", "light", "dark"] },
+                "appearance": { "type": "string", "enum": ["system", "light", "dark"] },
             }),
             &[],
             false,
@@ -130,7 +131,7 @@ pub fn list() -> Value {
              `eject_card` refuses if the card has changes that no file has, unless `discard` is true. `unplug_ext_in` ends what plays into EXT IN."
                 .into(),
             json!({
-                "action": { "enum": ["restart", "restart_with_original_memory", "insert_blank_card", "eject_card", "unplug_ext_in"] },
+                "action": { "type": "string", "enum": ["restart", "restart_with_original_memory", "insert_blank_card", "eject_card", "unplug_ext_in"] },
                 "discard": { "type": "boolean" },
             }),
             &["action"],
@@ -143,7 +144,7 @@ pub fn list() -> Value {
             "Opens files by their full paths, and finds out what each is: firmware, a boot flash dump (kits and patterns), a sample flash dump, memory the emulator saved (.tr8smem), a WAV file to loop into EXT IN, or an SD card image (.img). \
              The files themselves are never changed. All but the last two restart the device, which loses edits that weren't stored with WRITE. `as` is for one file that can't be told."
                 .into(),
-            json!({ "paths": { "type": "array", "items": { "type": "string" }, "minItems": 1 }, "as": { "enum": ["samples", "card"] } }),
+            json!({ "paths": { "type": "array", "items": { "type": "string" }, "minItems": 1 }, "as": { "type": "string", "enum": ["samples", "card"] } }),
             &["paths"],
             false,
             true,
@@ -152,7 +153,7 @@ pub fn list() -> Value {
             "save_file",
             "Save to a new file",
             "Saves to a full path where nothing is yet: `recording`, the last one, as WAV; `card`, the SD card's image; `memory`, all 16 MB of the boot flash with the kits and patterns stored so far; or `report`, a text about the last runs for finding a fault.".into(),
-            json!({ "what": { "enum": ["recording", "card", "memory", "report"] }, "path": { "type": "string" } }),
+            json!({ "what": { "type": "string", "enum": ["recording", "card", "memory", "report"] }, "path": { "type": "string" } }),
             &["what", "path"],
             false,
             false,
@@ -180,7 +181,7 @@ pub fn list() -> Value {
             "inspect",
             "Look inside",
             "`midi`: what the device sent, with times in milliseconds, and its trigger pulses. `core1`: what the firmware prints for its developers. `registers`: hardware it used that has no model, as address, reads, writes and last value. `log`: the end of the app's log, with every control moved and every screen shown.".into(),
-            json!({ "what": { "enum": ["midi", "core1", "registers", "log"] }, "last": { "type": "integer", "minimum": 1, "maximum": 1000, "description": "How many lines, 100 if left out" } }),
+            json!({ "what": { "type": "string", "enum": ["midi", "core1", "registers", "log"] }, "last": { "type": "integer", "minimum": 1, "maximum": 1000, "description": "How many lines, 100 if left out. The log stops at 32 KB" } }),
             &["what"],
             true,
             false,
@@ -190,7 +191,7 @@ pub fn list() -> Value {
             "Read the device's memory",
             format!("Reads up to {MOST_READ} bytes, as hex. `ram` goes by the processors' addresses: {}. `boot_flash` and `sample_flash` go by offset; both hold Roland's data, so don't pass that on.", ram()),
             json!({
-                "space": { "enum": ["ram", "boot_flash", "sample_flash"] },
+                "space": { "type": "string", "enum": ["ram", "boot_flash", "sample_flash"] },
                 "address": { "type": "string", "description": "In hex, such as 0x2008fbc4" },
                 "length": { "type": "integer", "minimum": 1, "maximum": MOST_READ },
             }),
@@ -207,7 +208,7 @@ pub fn list() -> Value {
             false,
             true,
         ),
-        tool("read_guide", "Read a guide", format!("The emulator's guides: {about_guides}."), json!({ "name": { "enum": guides } }), &["name"], true, false),
+        tool("read_guide", "Read a guide", format!("The emulator's guides: {about_guides}."), json!({ "name": { "type": "string", "enum": guides } }), &["name"], true, false),
     ])
 }
 
@@ -371,7 +372,7 @@ impl Step {
     /// The most device time it takes.
     fn takes(&self) -> u64 {
         match self {
-            Step::Press(ids, ms) => ids.len() as u64 * CHORD + ms + AFTER,
+            Step::Press(ids, ms) => 2 * ids.len() as u64 * CHORD + ms + AFTER,
             Step::Pad(_, ms) => ms + AFTER,
             Step::Hold(_) | Step::Release(_) | Step::Turn(..) | Step::Set(..) => CHORD,
             Step::Wait(ms) | Step::WaitFor(_, ms) => *ms,
@@ -407,7 +408,7 @@ fn light(frame: &Frame, led: Led) -> Option<String> {
 
 /// Every button that is down, whoever holds it.
 fn down(app: &App) -> Vec<String> {
-    app.hands.down().into_iter().filter(|&id| id != crate::hands::PAD).map(front::button_name).collect()
+    app.hands.down().into_iter().filter(|&id| id != PAD).map(front::button_name).collect()
 }
 
 fn panel(app: &App, all: bool) -> Result<Value, String> {
@@ -457,6 +458,7 @@ fn settings(app: &App) -> Value {
 
 fn status(app: &App) -> Value {
     let mut status = json!({
+        "app_version": crate::VERSION,
         "running": app.run.is_some(),
         "message_to_the_user": app.message.as_ref().map(|m| &m.0),
         "settings": settings(app),
@@ -613,8 +615,14 @@ impl Session {
             Step::Press(ids, ms) => {
                 self.hold(ids, run)?;
                 let held = self.pass(*ms, run);
-                // Let go even if the user has paused it meanwhile.
-                self.release(ids)?;
+                // SHIFT goes up last, and later: the firmware sees it sooner than the others, and then gives a weak
+                // beat the light of a strong one. All go up even if the user has paused it meanwhile.
+                for (n, id) in ids.iter().enumerate().rev() {
+                    self.release(&[*id])?;
+                    if n > 0 && held.is_ok() {
+                        let _ = self.pass(CHORD, run);
+                    }
+                }
                 held?;
                 self.pass(AFTER, run)
             }
@@ -642,9 +650,16 @@ impl Session {
                 self.pass(CHORD, run)
             }
             &Step::Pad(force, ms) => {
-                self.door.act(move |app| app.send(Command::Pad(force)))?;
+                let by = By::Agent(self.id);
+                self.door.act(move |app| {
+                    if app.held(PAD) || app.pad_down {
+                        return Err("the pad is down already.".to_string());
+                    }
+                    app.hit_pad(by, force);
+                    Ok(())
+                })??;
                 let held = self.pass(ms, run);
-                self.door.act(|app| app.send(Command::Pad(0)))?;
+                self.release(&[PAD])?;
                 held?;
                 self.pass(AFTER, run)
             }
@@ -839,8 +854,7 @@ impl Session {
             let path = log::path().ok_or("There is no home folder.")?;
             let log = std::fs::read(&path).map_err(|e| format!("The log can't be read: {e}"))?;
             let log = String::from_utf8_lossy(&log);
-            let lines: Vec<_> = log.lines().collect();
-            return Ok(json!({ "file": path, "lines": lines[lines.len().saturating_sub(last)..] }));
+            return Ok(json!({ "file": path, "lines": end(&log, last) }));
         }
         let details = self.door.look(|app| {
             current(app)?;
@@ -870,6 +884,18 @@ impl Session {
         })??;
         rx.recv_timeout(Duration::from_secs(10)).map_err(|_| "The device didn't answer.")?
     }
+}
+
+/// The last lines, as many as were asked for and as fit.
+fn end(log: &str, last: usize) -> Vec<&str> {
+    let mut size = 0;
+    let fits = |line: &&str| {
+        size += line.len();
+        size <= MOST_LOG
+    };
+    let mut lines: Vec<_> = log.lines().rev().take(last).take_while(fits).collect();
+    lines.reverse();
+    lines
 }
 
 /// What changes when a file has been opened: starts of the device, dumps waiting for firmware, and the card.
@@ -1025,6 +1051,13 @@ mod tests {
         assert_eq!(read(json!({ "turn": "VALUE" })), Err("\"turn\" needs \"by\"".into()));
         assert_eq!(read(json!({ "press": "KIT", "by": 1 })), Err("\"by\" doesn't go with \"press\"".into()));
         assert!(read(json!({ "press": "KIT", "wait": 1 })).is_err() && read(json!({})).is_err() && read(json!({ "press": "NOPE" })).is_err());
+    }
+
+    #[test]
+    fn the_end_of_the_log_is_never_too_long() {
+        assert_eq!(end("a\nb\nc\n", 2), ["b", "c"]);
+        let line = "x".repeat(MOST_LOG / 2);
+        assert_eq!(end(&format!("{line}\n{line}\n{line}\n"), 100).len(), 2);
     }
 
     #[test]

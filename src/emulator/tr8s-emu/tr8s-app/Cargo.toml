@@ -1,6 +1,6 @@
 [package]
 name = "tr8s-app"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 license = "MIT"
 description = "Mac app that runs the TR-8S v3.00 firmware image and shows its front panel"

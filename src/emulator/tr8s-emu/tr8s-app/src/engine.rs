@@ -782,7 +782,7 @@ impl Engine {
             }
             let of = |d: &Option<Arc<Vec<u8>>>| d.as_ref().map_or("none".into(), |d| tr8s_emu::machine::sha256(d));
             let changes = media.memory.as_ref().map_or(0, |m| m.size() >> 10);
-            runner.log = Some(Log::start(&format!("firmware {} flash {} nor {} kept {changes} KB", tr8s_emu::machine::sha256(&media.image), of(&media.flash), of(&media.nor))));
+            runner.log = Some(Log::start(&format!("firmware {} flash {} nor {} kept {changes} KB app {}", tr8s_emu::machine::sha256(&media.image), of(&media.flash), of(&media.nor), crate::VERSION)));
             runner.keeper = keeper;
             run(runner, rx, out, wake)
         }).expect("start a thread");
