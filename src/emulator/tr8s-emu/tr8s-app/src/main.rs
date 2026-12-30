@@ -1,0 +1,1794 @@
+//! TR-8S: runs the v3.00 firmware image and shows its front panel.
+mod awake;
+mod engine;
+mod files;
+mod hands;
+mod input;
+mod inspector;
+mod keeper;
+mod keys;
+mod lcd;
+mod live;
+mod log;
+mod midi;
+mod panel;
+mod recent;
+mod sound;
+mod usb_device;
+mod theme;
+
+use hands::By;
+use input::{Listening, Plug};
+use keeper::Keeper;
+use live::To;
+use recent::{Kind, Recent};
+use engine::{Command, Details, Engine, FLASH_SIZE, Frame, Media, Runner, Slot, Take};
+use rune::{App as Window, AppHandle, AppSpec, Color, Cx, El, FileDialogError, FileDialogOptions, Key, KeyEvent, MenuItem, Mods, Titlebar, Tx, Waker, col, el, row};
+use std::cell::{Cell, OnceCell};
+use std::rc::Rc;
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{Receiver, channel};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+use theme::*;
+use tr8s_emu::card::{self, Card};
+use tr8s_emu::front;
+use tr8s_emu::memory::{self, Memory};
+
+const TOOLBAR: f32 = 52.0;
+/// Megabytes. The firmware formats it as FAT16, and as a file it takes only the space that's used.
+const BLANK_CARD: u32 = 2048;
+/// No firmware or memory dump is larger, so a file that is must be a card.
+const LARGEST_DUMP: u64 = 64 << 20;
+
+pub struct Run {
+    pub engine: Box<dyn Drive>,
+    pub media: Media,
+    name: String,
+    /// Stopped for a picture.
+    still: bool,
+}
+
+/// A live machine, or a finished one for a picture.
+pub trait Drive {
+    fn send(&self, command: Command);
+    fn frame(&self) -> Frame;
+    fn details(&self) -> Details;
+    fn take(&self) -> Option<Take>;
+    /// Why there is no sound, once.
+    fn silent(&self) -> Option<String>;
+    /// Something to tell the user, once.
+    fn news(&self) -> Option<String>;
+}
+
+impl Drive for Engine {
+    fn send(&self, command: Command) {
+        Engine::send(self, command)
+    }
+    fn frame(&self) -> Frame {
+        Engine::frame(self)
+    }
+    fn details(&self) -> Details {
+        Engine::details(self)
+    }
+    fn take(&self) -> Option<Take> {
+        Engine::take(self)
+    }
+    fn silent(&self) -> Option<String> {
+        Engine::silent(self)
+    }
+    fn news(&self) -> Option<String> {
+        Engine::news(self)
+    }
+}
+
+/// What a machine showed when it was stopped.
+struct Still(Frame, Details);
+
+impl Drive for Still {
+    fn send(&self, _: Command) {}
+    fn frame(&self) -> Frame {
+        self.0.clone()
+    }
+    fn details(&self) -> Details {
+        self.1.clone()
+    }
+    fn take(&self) -> Option<Take> {
+        None
+    }
+    fn silent(&self) -> Option<String> {
+        None
+    }
+    fn news(&self) -> Option<String> {
+        None
+    }
+}
+
+pub struct App {
+    pub run: Option<Run>,
+    frame: Frame,
+    details: Details,
+    pub hands: hands::Hands,
+    /// Whether every control shows its key.
+    pub labels: bool,
+    pub values: [u8; 0x36],
+    pub dials: [i32; 2],
+    pub pad_down: bool,
+    scrolled: f32,
+    /// Saved memory to start the next run with.
+    flash: Option<Arc<Vec<u8>>>,
+    nor: Option<Arc<Vec<u8>>>,
+    /// Where to keep what the firmware writes. Without it, that is lost at the end.
+    folder: Option<PathBuf>,
+    /// Files opened to start from, which are never written over.
+    originals: Vec<PathBuf>,
+    /// The files this run started from.
+    files: recent::Files,
+    /// The files chosen for the next run, and whether that form covers the one going on.
+    form: recent::Files,
+    form_open: bool,
+    /// Files opened lately, newest first.
+    recent: Arc<Vec<recent::Recent>>,
+    /// The SD card in the slot. It stays there when the machine starts again.
+    pub slot: Option<Slot>,
+    /// What is in EXT IN. It stays there when the machine starts again.
+    pub plug: Option<Plug>,
+    /// The next thing for EXT IN while it gets ready: a file to read, or the Mac's input, which waits for
+    /// the permission to use it.
+    opening: Option<Receiver<Result<Plug, String>>>,
+    /// The file that is getting ready.
+    opening_file: Option<PathBuf>,
+    /// Tells how saving the card went, while that goes on.
+    saving: Option<Receiver<String>>,
+    inspecting: bool,
+    pub tab: inspector::Tab,
+    message: Option<(String, Instant)>,
+    waker: Option<Waker>,
+    handle: Rc<OnceCell<AppHandle<App>>>,
+    /// Whether to play what the DSPs make.
+    sound: bool,
+    /// Whether to play made-up sounds for recordings the sample dump lacks.
+    stand_ins: bool,
+    /// Whether the USB cable is in. The computer on it is simulated, and joined to the Mac's MIDI.
+    usb: bool,
+    /// Whether sound goes to the USB audio device and not the loudspeakers.
+    usb_sound: bool,
+    /// Whether the loudspeakers play too while it does.
+    also: bool,
+    /// The last recording, and its playback while that lasts.
+    take: Option<Take>,
+    player: Option<sound::Player>,
+    /// Menu state last sent to the menu bar.
+    menu: Option<Menu>,
+    focused: Cell<bool>,
+    full_screen: Cell<bool>,
+    size: Cell<(f32, f32)>,
+}
+
+impl App {
+    fn new() -> Self {
+        let mut values = [128; 0x36];
+        values[front::K_FILL_IN as usize] = 0;
+        App {
+            run: None,
+            frame: Frame::default(),
+            details: Details::default(),
+            hands: Default::default(),
+            labels: false,
+            values,
+            dials: [0; 2],
+            pad_down: false,
+            scrolled: 0.0,
+            flash: None,
+            nor: None,
+            folder: None,
+            originals: vec![],
+            files: Default::default(),
+            form: Default::default(),
+            form_open: false,
+            recent: Default::default(),
+            slot: None,
+            plug: None,
+            opening: None,
+            opening_file: None,
+            saving: None,
+            inspecting: false,
+            tab: Default::default(),
+            message: None,
+            waker: None,
+            handle: Default::default(),
+            sound: true,
+            stand_ins: true,
+            usb: false,
+            usb_sound: false,
+            also: false,
+            take: None,
+            player: None,
+            menu: None,
+            focused: Cell::new(true),
+            full_screen: Cell::new(false),
+            size: Cell::new((0.0, 0.0)),
+        }
+    }
+
+    fn say(&mut self, text: impl Into<String>) {
+        self.message = Some((text.into(), Instant::now()));
+    }
+
+    /// What was chosen in a dialog, if one was. A dialog that couldn't be shown says why.
+    fn picked<T>(&mut self, answer: Result<Option<T>, FileDialogError>) -> Option<T> {
+        answer.unwrap_or_else(|e| {
+            self.say(format!("Couldn't show the file dialog: {e}"));
+            None
+        })
+    }
+
+    /// Open files by what they are: firmware, a boot flash dump, or a sample flash dump. The current
+    /// run carries on if none can be used.
+    fn open(&mut self, paths: &[PathBuf]) {
+        let mut firmware = None;
+        let mut memory = false;
+        let mut kept = None;
+        for path in paths {
+            let name = file_name(path);
+            if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("wav")) {
+                self.plug_file(path);
+                continue;
+            }
+            if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("img")) || std::fs::metadata(path).is_ok_and(|m| m.len() > LARGEST_DUMP) {
+                self.insert_card(&path.to_string_lossy());
+                continue;
+            }
+            let bytes = match std::fs::read(path) {
+                Ok(b) => b,
+                Err(e) => return self.say(format!("Couldn't open {name}: {e}")),
+            };
+            self.originals.push(path.clone());
+            if Memory::is_one(&bytes) {
+                match Memory::read(&bytes) {
+                    Ok(m) => kept = Some(m),
+                    Err(e) => return self.say(format!("Couldn't open {name}: {e}.")),
+                }
+                self.note(Kind::File, path);
+                continue;
+            }
+            match files::slot_of(&bytes) {
+                Some(files::Slot::Memory) => {
+                    self.flash = Some(Arc::new(bytes));
+                    self.files.flash = Some(path.clone());
+                    memory = true;
+                }
+                Some(files::Slot::Samples) => {
+                    self.nor = Some(Arc::new(bytes));
+                    self.files.samples = Some(path.clone());
+                    self.note(Kind::Samples, path);
+                    memory = true;
+                    continue;
+                }
+                _ => {
+                    match Media::firmware(bytes) {
+                        Ok(media) => firmware = Some((media, name)),
+                        Err(e) => return self.say(format!("Couldn't open {name}: {e}.")),
+                    }
+                    self.files.firmware = Some(path.clone());
+                }
+            }
+            self.note(Kind::File, path);
+        }
+        match (firmware, &self.run) {
+            (Some((media, name)), _) => self.start_with(media, name, kept),
+            (None, Some(run)) if memory || kept.is_some() => {
+                let (media, name) = (run.media.clone(), run.name.clone());
+                self.start_with(media, name, kept);
+            }
+            (None, None) if kept.is_some() => self.say("Open the firmware and the dump that this memory was saved with first."),
+            (None, None) if memory => self.say("Memory loaded. Now open the firmware."),
+            _ => {}
+        }
+    }
+
+    fn open_samples(&mut self, path: &Path) {
+        match std::fs::read(path) {
+            Ok(b) => {
+                self.originals.push(path.into());
+                self.nor = Some(Arc::new(b));
+                self.files.samples = Some(path.into());
+                self.note(Kind::Samples, path);
+            }
+            Err(e) => return self.say(format!("Couldn't open {}: {e}", file_name(path))),
+        }
+        self.restart();
+    }
+
+    /// Puts in a card: an image's path, or `blank:MB`. The machine works on a copy of an image.
+    fn insert_card(&mut self, name: &str) {
+        if self.slot.is_some() {
+            return self.say("There is a card in the slot. Eject it first.");
+        }
+        let card = match Card::named(name) {
+            Ok(c) => c.share(),
+            Err(e) => return self.say(format!("Couldn't insert {}: {e}", file_name(name.as_ref()))),
+        };
+        let slot = Slot { name: name.into(), card };
+        self.say(match name.strip_prefix("blank:") {
+            Some(_) => format!("Blank {} card inserted. Format it under UTILITY, SD CARD.", slot.about()),
+            None => format!("{} inserted. The file stays as it is until you save the card.", file_name(name.as_ref())),
+        });
+        if !name.starts_with("blank:") {
+            self.note(Kind::Card, name.as_ref());
+        }
+        self.send(Command::Card(Some(slot.clone())));
+        self.slot = Some(slot);
+    }
+
+    fn eject_card(&mut self) {
+        if self.slot.take().is_some() {
+            self.send(Command::Card(None));
+        }
+    }
+
+    /// Plays a WAV file into EXT IN, over and over.
+    fn plug_file(&mut self, path: &Path) {
+        let path = path.to_path_buf();
+        let file = path.clone();
+        self.get_ready(move || Plug::file(&path).map_err(|e| format!("Couldn't play {}: {e}", file_name(&path))));
+        self.opening_file = Some(file);
+    }
+
+    /// Opens the Mac's own sound input. This is the only place that does, as macOS then asks for the
+    /// microphone.
+    fn listen(&mut self) {
+        self.get_ready(|| Listening::open().map(Plug::Live).map_err(|e| format!("Couldn't use the Mac's sound input: {e}")));
+    }
+
+    fn get_ready(&mut self, open: impl FnOnce() -> Result<Plug, String> + Send + 'static) {
+        let (tx, rx) = channel();
+        self.opening = Some(rx);
+        self.opening_file = None;
+        std::thread::spawn(move || drop(tx.send(open())));
+    }
+
+    fn plug(&mut self, plug: Option<Plug>) {
+        // Whatever is still opening closes again once nobody waits for it.
+        self.opening = None;
+        self.plug = plug;
+        self.send(Command::ExtIn(self.plug.clone()));
+    }
+
+    /// Plugs in what has got ready, and notices when the Mac's input goes away. Says whether anything changed.
+    fn check_input(&mut self) -> bool {
+        match self.opening.as_ref().map(Receiver::try_recv) {
+            Some(Ok(Ok(plug))) => {
+                self.say(match &plug {
+                    Plug::File { .. } => format!("Playing {} into EXT IN. The EXT IN knob sets its level.", plug.about()),
+                    Plug::Live(_) => "The Mac's sound input is in EXT IN. Use headphones, or the microphone picks up the loudspeakers.".into(),
+                });
+                if let Some(path) = self.opening_file.take() {
+                    self.note(Kind::File, &path);
+                }
+                self.plug(Some(plug));
+                return true;
+            }
+            Some(Ok(Err(e))) => {
+                self.opening = None;
+                self.say(e);
+                return true;
+            }
+            _ => {}
+        }
+        if let Some(Plug::Live(live)) = &self.plug
+            && let Some(why) = live.lost()
+        {
+            self.say(format!("The Mac's sound input stopped: {why}"));
+            self.plug(None);
+            return true;
+        }
+        false
+    }
+
+    /// Writes the card to an image while the machine goes on.
+    fn save_card(&mut self, path: PathBuf) {
+        let Some(slot) = self.slot.clone() else { return };
+        let (tx, rx) = channel();
+        self.saving = Some(rx);
+        std::thread::spawn(move || {
+            let name = file_name(&path);
+            let _ = tx.send(match card::save(&slot.card, &path) {
+                Ok(()) => format!("Saved the card as {name}."),
+                Err(e) => format!("Couldn't save {name}: {e}"),
+            });
+        });
+    }
+
+    fn start(&mut self, media: Media, name: String) {
+        self.start_with(media, name, None);
+    }
+
+    /// Starts from the dumps and what was kept of the runs before, or from `kept` instead of that.
+    fn start_with(&mut self, mut media: Media, name: String, kept: Option<Memory>) {
+        // The last run saves its memory first.
+        self.run = None;
+        self.form_open = false;
+        self.remember_files();
+        media.flash = self.flash.clone();
+        let (keeper, news) = self.keeper(&media, kept);
+        media.memory = keeper.as_ref().map(|k| k.memory().clone());
+        media.nor = self.nor.clone();
+        media.stand_ins = self.stand_ins;
+        let waker = self.waker.clone();
+        let engine = Engine::start(media.clone(), keeper, move || {
+            if let Some(w) = &waker {
+                w();
+            }
+        });
+        // The knobs stay where they are, as they would on the device.
+        for (id, &v) in self.values.iter().enumerate() {
+            engine.send(Command::Value(id as u8, v));
+        }
+        if let Some(slot) = &self.slot {
+            engine.send(Command::Card(Some(slot.clone())));
+        }
+        if let Some(plug) = &self.plug {
+            engine.send(Command::ExtIn(Some(plug.clone())));
+        }
+        engine.send(Command::Also(self.also));
+        engine.send(Command::Sound(self.output()));
+        if self.usb {
+            engine.send(Command::Usb(true));
+        }
+        // A latched button is down as the power comes on, as if someone held it.
+        self.hands.keep_latches();
+        for id in self.hands.latches() {
+            engine.send(Command::Button(id, true));
+        }
+        self.frame = Frame::default();
+        self.details = Details::default();
+        self.message = None;
+        if let Some(news) = news {
+            self.say(news);
+        } else if media.usbdiag {
+            self.say(if self.usb { "This is usbdiag, which only talks over USB." } else { "This is usbdiag, which only talks over USB. Choose Device > Connect USB." });
+        } else if !media.known {
+            self.say("This isn't the v3.00 image, so some of the hardware may be wrong for it.");
+        } else if media.flash.is_none() {
+            self.say("Started with an empty memory. Open a memory dump for your own kits and patterns.");
+        }
+        self.run = Some(Run { engine: Box::new(engine), media, name, still: false });
+    }
+
+    /// Finds what was kept for this firmware and dump, and something to say about it.
+    fn keeper(&self, media: &Media, kept: Option<Memory>) -> (Option<Keeper>, Option<String>) {
+        let Some(folder) = &self.folder else {
+            return (None, kept.map(|_| "Saved memory can't be opened while saving is off.".into()));
+        };
+        let dump = memory::sum_of(media.flash.as_ref().map(|f| &f[..]));
+        let (mut keeper, news) = match Keeper::open(folder, memory::sum(&media.image), dump) {
+            Ok(k) => k,
+            Err(e) => return (None, Some(format!("Kits and patterns won't be saved: {e}."))),
+        };
+        let Some(kept) = kept else { return (Some(keeper), news) };
+        if kept.dump != dump {
+            return (Some(keeper), Some("That memory was saved with another boot flash dump. Open that one first.".into()));
+        }
+        let news = match keeper.adopt(kept) {
+            Ok(Some(aside)) => format!("Opened the saved memory. What was there before is now {}.", file_name(&aside)),
+            Ok(None) => "Opened the saved memory.".into(),
+            Err(e) => format!("Couldn't open the saved memory: {e}"),
+        };
+        (Some(keeper), Some(news))
+    }
+
+    /// Starts again as if nothing had ever been saved, but keeps what was.
+    fn restart_original(&mut self) {
+        let (Some(run), Some(folder)) = (self.run.take(), self.folder.clone()) else { return };
+        let (media, name) = (run.media.clone(), run.name.clone());
+        // Dropping it saves the last changes, and lets go of the file.
+        drop(run);
+        let dump = memory::sum_of(self.flash.as_ref().map(|f| &f[..]));
+        let aside = Keeper::open(&folder, memory::sum(&media.image), dump).and_then(|(mut k, _)| k.forget().map_err(|e| e.to_string()));
+        self.start(media, name);
+        match aside {
+            Ok(Some(aside)) => self.say(format!("This is the original memory. To get your changes back, open {}.", file_name(&aside))),
+            Ok(None) => {}
+            Err(e) => self.say(format!("Couldn't go back to the original memory: {e}")),
+        }
+    }
+
+    /// Writes the boot flash as it is now to a file like a dump.
+    fn save_dump(&mut self, path: PathBuf) {
+        let real = |p: &Path| std::fs::canonicalize(p).ok();
+        if real(&path).is_some_and(|to| self.originals.iter().any(|p| real(p) == Some(to.clone()))) {
+            return self.say(format!("{} is a file you started from. Choose another name, so that it stays as it was.", file_name(&path)));
+        }
+        self.send(Command::Dump(path));
+    }
+
+    fn restart(&mut self) {
+        if let Some(run) = &self.run {
+            let (media, name) = (run.media.clone(), run.name.clone());
+            self.start(media, name);
+        }
+    }
+
+    fn close(&mut self) {
+        self.run = None;
+        self.hands = Default::default();
+        self.message = None;
+    }
+
+    fn toggle_pause(&mut self) {
+        self.frame.paused = !self.frame.paused;
+        self.send(Command::Pause(self.frame.paused));
+    }
+
+    fn toggle_sound(&mut self) {
+        self.sound = !self.sound;
+        if !self.sound && self.frame.recording.is_some() {
+            self.toggle_recording();
+        }
+        self.send(Command::Sound(self.output()));
+    }
+
+    fn output(&self) -> Option<To> {
+        self.sound.then_some(if self.usb_sound { To::Usb } else { To::Speakers })
+    }
+
+    fn toggle_also(&mut self) {
+        self.also = !self.also;
+        self.send(Command::Also(self.also));
+        if self.also {
+            self.say("The mix plays here too. If your music program monitors these channels, you will hear it twice.");
+        }
+    }
+
+    fn toggle_usb_sound(&mut self) {
+        self.usb_sound = !self.usb_sound;
+        self.sound = true;
+        if self.usb_sound && !self.usb {
+            self.usb = true;
+            self.send(Command::Usb(true));
+        }
+        self.send(Command::Sound(self.output()));
+        if self.usb_sound {
+            self.say(format!("Sound goes to the input “{}”: record or monitor it in a music program. The drums have their own channels once USB Audio in UTILITY is INDIV.", usb_device::NAME));
+        }
+    }
+
+    fn toggle_usb(&mut self) {
+        self.usb = !self.usb;
+        self.send(Command::Usb(self.usb));
+        if !self.usb && self.usb_sound {
+            self.usb_sound = false;
+            self.send(Command::Sound(self.output()));
+        }
+    }
+
+    /// Takes a restart, as the firmware lists its recordings only as it starts.
+    fn toggle_stand_ins(&mut self) {
+        self.stand_ins = !self.stand_ins;
+        self.restart();
+    }
+
+    fn toggle_recording(&mut self) {
+        let on = self.frame.recording.is_none();
+        self.player = None;
+        if on && self.frame.paused {
+            self.toggle_pause();
+        }
+        if on && !self.sound {
+            self.toggle_sound();
+        }
+        self.frame.recording = on.then_some(0);
+        self.send(Command::Record(on));
+    }
+
+    fn toggle_playback(&mut self) {
+        if self.player.take().is_some() {
+            return;
+        }
+        let Some(take) = &self.take else { return };
+        match sound::Player::start(take.clone()) {
+            Ok(p) => self.player = Some(p),
+            Err(e) => self.say(format!("Couldn't play the recording: {e}")),
+        }
+    }
+
+    fn menu_state(&self) -> Menu {
+        Menu {
+            recent: self.recent.clone(),
+            full_screen: self.full_screen.get(),
+            running: self.run.is_some(),
+            paused: self.frame.paused,
+            inspecting: self.inspecting,
+            sound: self.sound,
+            stand_ins: self.stand_ins,
+            usb: self.usb,
+            usb_sound: self.usb_sound,
+            also: self.also,
+            plugged: self.plug.is_some(),
+            opening: self.opening.is_some(),
+            recording: self.frame.recording.is_some(),
+            recorded: self.take.is_some(),
+            playing: self.player.is_some(),
+            card: self.slot.is_some(),
+            kept: self.frame.kept,
+            unsaved: self.slot.as_ref().is_some_and(Slot::unsaved),
+            saving: self.saving.is_some(),
+            labels: self.labels,
+            armed: self.hands.armed,
+            latched: !self.hands.latches().is_empty(),
+        }
+    }
+
+    fn toggle_inspector(&mut self, tx: &mut Tx) {
+        self.inspecting = !self.inspecting;
+        let (width, height) = self.size.get();
+        let wanted = panel::MIN.0 + inspector::WIDTH + 1.0;
+        if self.inspecting && width < wanted {
+            tx.resize_window((wanted, height));
+        }
+        if let Some(run) = &self.run {
+            self.details = run.engine.details();
+        }
+    }
+
+    fn read_guide(&mut self, path: &str, tx: &mut Tx) {
+        let opened = guide(path).map_err(|e| e.to_string()).and_then(|p| tx.open_path(p).map_err(|e| e.to_string()));
+        if let Err(e) = opened {
+            self.say(format!("Can't open the guide: {e}"));
+        }
+    }
+
+    fn toggle_labels(&mut self) {
+        self.labels = !self.labels;
+        self.remember_labels();
+    }
+
+    /// The one setting the app itself has: a file that is there while the key labels are off.
+    fn labels_file(&self) -> Option<PathBuf> {
+        Some(self.folder.as_ref()?.join("key labels off"))
+    }
+
+    fn remember_labels(&mut self) {
+        let Some(file) = self.labels_file() else { return };
+        let done = if self.labels { std::fs::remove_file(&file) } else { std::fs::create_dir_all(file.parent().unwrap()).and_then(|()| std::fs::write(&file, "")) };
+        if let Err(e) = done
+            && e.kind() != std::io::ErrorKind::NotFound
+        {
+            self.say(format!("This won't be remembered: {e}"));
+        }
+    }
+
+    fn hold_next(&mut self) {
+        self.hands.armed = !self.hands.armed;
+    }
+}
+
+fn file_name(path: &Path) -> String {
+    path.file_name().map_or_else(|| path.display().to_string(), |n| n.to_string_lossy().into_owned())
+}
+
+fn poll(app: &mut App, _: f64, tx: &mut Tx) -> bool {
+    let mut changed = false;
+    if let Some((_, at)) = &app.message {
+        if at.elapsed() > Duration::from_secs(8) {
+            app.message = None;
+            changed = true;
+        } else {
+            tx.wake_after(Duration::from_millis(500));
+        }
+    }
+    if !app.focused.get() && (app.hands.fleeting() || app.pad_down) {
+        app.let_go();
+        changed = true;
+    }
+    if app.player.as_ref().is_some_and(|p| p.done()) {
+        app.player = None;
+        changed = true;
+    } else if app.player.is_some() {
+        tx.wake_after(Duration::from_millis(100));
+    }
+    changed |= app.check_input();
+    if app.opening.is_some() {
+        tx.wake_after(Duration::from_millis(100));
+    }
+    match app.saving.as_ref().map(Receiver::try_recv) {
+        Some(Ok(how)) => {
+            app.saving = None;
+            app.say(how);
+            changed = true;
+        }
+        Some(Err(_)) => tx.wake_after(Duration::from_millis(100)),
+        None => {}
+    }
+    if let Some(take) = app.run.as_ref().and_then(|r| r.engine.take()) {
+        if take.is_empty() {
+            app.say("The recording was too short to keep.");
+        } else {
+            app.say(format!("Recorded {:.1} s. Save it with ⌘S.", take.len() as f64 / tr8s_emu::dsp::SAMPLE_HZ as f64));
+            app.take = Some(take);
+        }
+        changed = true;
+    }
+    if let Some(why) = app.run.as_ref().and_then(|r| r.engine.silent()) {
+        if app.usb_sound {
+            // Better heard here than nowhere.
+            app.usb_sound = false;
+            app.send(Command::Sound(app.output()));
+            app.say(format!("Couldn't send sound over USB: {why}."));
+        } else {
+            app.sound = false;
+            app.say(format!("Couldn't play sound: {why}"));
+        }
+        changed = true;
+    }
+    if let Some(news) = app.run.as_ref().and_then(|r| r.engine.news()) {
+        app.say(news);
+        changed = true;
+    }
+    if let Some(run) = &app.run {
+        let paused = app.frame.paused;
+        let frame = run.engine.frame();
+        // Time alone is no reason to draw unless something shows it.
+        let same = Frame { ms: frame.ms, speed: frame.speed, paused, ..app.frame.clone() } == Frame { paused, ..frame.clone() };
+        let second = frame.ms / 250 != app.frame.ms / 250;
+        if !same || second {
+            app.frame = Frame { paused, ..frame };
+            if app.inspecting {
+                app.details = run.engine.details();
+            }
+            changed = true;
+        }
+    }
+    let menu = app.menu_state();
+    if app.menu.as_ref() != Some(&menu) {
+        if let Some(handle) = app.handle.get() {
+            let _ = handle.set_menu(menus(menu.clone()));
+            app.menu = Some(menu);
+        }
+    }
+    changed
+}
+
+fn key_down(app: &mut App, event: &KeyEvent, tx: &mut Tx) -> bool {
+    if app.form_open && event.key == Key::Escape {
+        app.toggle_form();
+        return true;
+    }
+    // The panel's keys do nothing while the form covers it.
+    if app.choosing() || event.mods.cmd || event.mods.ctrl {
+        return false;
+    }
+    let alt = event.mods.alt;
+    match event.key {
+        Key::Up | Key::Down | Key::Left | Key::Right if alt => {
+            if let Some(key) = panel::beside(tx.focused(), &event.key) {
+                tx.focus(key, true);
+            }
+        }
+        Key::Up => app.turn(0, 1),
+        Key::Down => app.turn(0, -1),
+        Key::Right => app.turn(1, 1),
+        Key::Left => app.turn(1, -1),
+        // First what is held, then the knob that has the arrows.
+        Key::Escape if app.hands.armed || !app.hands.latches().is_empty() => app.drop_latches(),
+        Key::Escape => tx.blur(),
+        _ => {
+            let Some(key) = keys::id_of(event, tx.key_base()) else { return false };
+            let Some(id) = keys::control(key, alt) else { return false };
+            if !tx.key_repeat() {
+                app.grab(By::Key(key), id);
+            }
+        }
+    }
+    true
+}
+
+fn key_up(app: &mut App, event: &KeyEvent, tx: &mut Tx) -> bool {
+    if let Some(key) = keys::id_of(event, tx.key_base()) {
+        app.drop_by(By::Key(key));
+    }
+    false
+}
+
+fn modifiers(app: &mut App, mods: Mods, _: &mut Tx) {
+    app.modifiers_are(mods.shift, mods.cmd);
+}
+
+fn open_dialog(tx: &mut Tx) {
+    let options = FileDialogOptions { title: "Open".into(), filters: vec![("Binary images".into(), vec!["bin".into(), keeper::EXTENSION.into()])], ..Default::default() };
+    tx.open_files(options, |s: &mut App, answer, _| {
+        if let Some(paths) = s.picked(answer) {
+            s.take_files(&paths);
+        }
+    });
+}
+
+fn save_dialog(tx: &mut Tx) {
+    let options = FileDialogOptions {
+        title: "Save Recording".into(),
+        file_name: Some("TR-8S Recording.wav".into()),
+        filters: vec![("WAV audio".into(), vec!["wav".into()])],
+        ..Default::default()
+    };
+    tx.save_file(options, |s: &mut App, answer, _| {
+        if let (Some(path), Some(take)) = (s.picked(answer), &s.take) {
+            if let Err(e) = sound::save(take, &path) {
+                s.say(format!("Couldn't save {}: {e}", file_name(&path)));
+            }
+        }
+    });
+}
+
+fn card_dialog(tx: &mut Tx) {
+    let options = FileDialogOptions { title: "Insert SD Card Image".into(), filters: vec![("Disk images".into(), vec!["img".into(), "bin".into(), "dd".into()])], ..Default::default() };
+    tx.open_file(options, |s: &mut App, answer, _| {
+        if let Some(path) = s.picked(answer) {
+            s.insert_card(&path.to_string_lossy());
+        }
+    });
+}
+
+fn ext_in_dialog(tx: &mut Tx) {
+    let options = FileDialogOptions { title: "Play Into EXT IN".into(), filters: vec![("WAV audio".into(), vec!["wav".into()])], ..Default::default() };
+    tx.open_file(options, |s: &mut App, answer, _| {
+        if let Some(path) = s.picked(answer) {
+            s.plug_file(&path);
+        }
+    });
+}
+
+fn save_card_dialog(tx: &mut Tx) {
+    let options = FileDialogOptions {
+        title: "Save SD Card".into(),
+        file_name: Some("TR-8S Card.img".into()),
+        filters: vec![("Disk images".into(), vec!["img".into()])],
+        ..Default::default()
+    };
+    tx.save_file(options, |s: &mut App, answer, _| {
+        if let Some(path) = s.picked(answer) {
+            s.save_card(path);
+        }
+    });
+}
+
+fn dump_dialog(tx: &mut Tx) {
+    let options = FileDialogOptions {
+        title: "Save Memory Dump".into(),
+        file_name: Some("TR-8S Memory.bin".into()),
+        filters: vec![("Binary images".into(), vec!["bin".into()])],
+        ..Default::default()
+    };
+    tx.save_file(options, |s: &mut App, answer, _| {
+        if let Some(path) = s.picked(answer) {
+            s.save_dump(path);
+        }
+    });
+}
+
+/// What the menu bar's items depend on.
+#[derive(Clone, Default, PartialEq)]
+struct Menu {
+    recent: Arc<Vec<Recent>>,
+    full_screen: bool,
+    running: bool,
+    paused: bool,
+    inspecting: bool,
+    sound: bool,
+    stand_ins: bool,
+    usb: bool,
+    usb_sound: bool,
+    also: bool,
+    plugged: bool,
+    opening: bool,
+    recording: bool,
+    recorded: bool,
+    playing: bool,
+    card: bool,
+    /// Whether the memory differs from the original.
+    kept: bool,
+    unsaved: bool,
+    saving: bool,
+    labels: bool,
+    armed: bool,
+    latched: bool,
+}
+
+fn menus(state: Menu) -> Vec<MenuItem<App>> {
+    let Menu { running, paused, inspecting, .. } = state;
+    let recent = state.recent.iter().zip(recent::titles(&state.recent)).enumerate().map(|(n, (file, title))| {
+        let file = file.clone();
+        MenuItem::with_action(title, move |s: &mut App, _: &mut Tx| s.open_recent(&file)).id(format!("recent-{n}"))
+    });
+    let clear = [MenuItem::separator(), MenuItem::new("Clear Menu", |s: &mut App, _| s.clear_recent()).id("clear-recent")];
+    let recent: Vec<_> = recent.chain(clear).collect();
+    let key = |s: &str| s.parse().expect("shortcut");
+    let mode = |title: &'static str, id: u8, shortcut: &str| {
+        let item = MenuItem::with_action(title, move |s: &mut App, _: &mut Tx| {
+            s.press(id);
+            s.release(id);
+        });
+        item.id(format!("panel-{id}")).menu("Panel").enabled(running).key_equivalent(key(shortcut))
+    };
+    vec![
+        MenuItem::new("Open…", |_: &mut App, tx| open_dialog(tx)).id("open").menu("File").key_equivalent(key("cmd+o")),
+        MenuItem::submenu("Open Recent", recent).id("recent").menu("File").enabled(!state.recent.is_empty()),
+        MenuItem::new("Firmware, Kits and Samples…", |s: &mut App, _| s.toggle_form()).id("files").menu("File").enabled(running).key_equivalent(key("cmd+shift+o")),
+        MenuItem::new("Save Recording…", |_: &mut App, tx| save_dialog(tx)).id("save-recording").menu("File").enabled(state.recorded).key_equivalent(key("cmd+s")),
+        MenuItem::new("Save SD Card…", |_: &mut App, tx| save_card_dialog(tx)).id("save-card").menu("File").enabled(state.card && !state.saving),
+        MenuItem::new("Save Memory Dump…", |_: &mut App, tx| dump_dialog(tx)).id("save-dump").menu("File").enabled(running),
+        MenuItem::new("Close Firmware", |s: &mut App, _| s.close_firmware()).id("close-firmware").menu("File").enabled(running),
+        mode("TR-REC", front::TR_REC, "cmd+1"),
+        mode("Pattern Select", front::PTN_SELECT, "cmd+2"),
+        mode("Kit", front::KIT, "cmd+3"),
+        mode("Inst", front::INST, "cmd+4"),
+        mode("Sample", front::SAMPLE, "cmd+5"),
+        mode("Ctrl Select", front::CTRL_SELECT, "cmd+6"),
+        mode("Utility", front::UTILITY, "cmd+7"),
+        mode("Mute", front::MUTE, "cmd+8"),
+        MenuItem::new(if state.armed { "Don't Hold Next Button" } else { "Hold Next Button" }, |s: &mut App, _| s.hold_next())
+            .id("hold")
+            .menu("Panel")
+            .enabled(running)
+            .key_equivalent(key("cmd+l")),
+        MenuItem::new("Let Go of Held Buttons", |s: &mut App, _| s.drop_latches()).id("let-go").menu("Panel").enabled(state.latched),
+        MenuItem::new(if paused { "Resume" } else { "Pause" }, |s: &mut App, _| s.toggle_pause())
+            .id("pause")
+            .menu("Device")
+            .enabled(running)
+            .key_equivalent(key("cmd+p")),
+        MenuItem::new("Restart", |s: &mut App, _| s.restart()).id("restart").menu("Device").enabled(running).key_equivalent(key("cmd+r")),
+        MenuItem::new("Restart With Original Memory", |s: &mut App, _| s.restart_original()).id("original").menu("Device").enabled(running && state.kept),
+        MenuItem::new(if state.sound { "Turn Sound Off" } else { "Turn Sound On" }, |s: &mut App, _| s.toggle_sound())
+            .id("sound")
+            .menu("Device")
+            .enabled(running)
+            .key_equivalent(key("cmd+shift+m")),
+        MenuItem::new(if state.stand_ins { "Restart Without Stand-in Samples" } else { "Restart With Stand-in Samples" }, |s: &mut App, _| s.toggle_stand_ins())
+            .id("stand-ins")
+            .menu("Device")
+            .enabled(running),
+        MenuItem::new(if state.usb { "Disconnect USB" } else { "Connect USB" }, |s: &mut App, _| s.toggle_usb())
+            .id("usb")
+            .menu("Device")
+            .enabled(running)
+            .key_equivalent(key("cmd+u")),
+        MenuItem::new(if state.usb_sound { "Play Sound on This Mac" } else { "Send Sound to USB Audio Device" }, |s: &mut App, _| s.toggle_usb_sound())
+            .id("usb-sound")
+            .menu("Device")
+            .enabled(running),
+        MenuItem::new(if state.also { "Stop Playing on This Mac Too" } else { "Also Play on This Mac" }, |s: &mut App, _| s.toggle_also())
+            .id("also")
+            .menu("Device")
+            .enabled(running && state.sound && state.usb_sound),
+        MenuItem::new("Play WAV File Into EXT IN…", |_: &mut App, tx| ext_in_dialog(tx)).id("ext-in-file").menu("Device").enabled(running),
+        MenuItem::new("Use Mac Sound Input for EXT IN", |s: &mut App, _| s.listen()).id("ext-in-live").menu("Device").enabled(running && !state.opening),
+        MenuItem::new("Unplug EXT IN", |s: &mut App, _| s.plug(None)).id("ext-in-out").menu("Device").enabled(state.plugged),
+        MenuItem::new("Insert SD Card Image…", |_: &mut App, tx| card_dialog(tx)).id("insert-card").menu("Device").enabled(!state.card),
+        MenuItem::new("Insert Blank SD Card", |s: &mut App, _| s.insert_card(&format!("blank:{BLANK_CARD}"))).id("blank-card").menu("Device").enabled(!state.card),
+        MenuItem::new(if state.unsaved { "Eject SD Card Without Saving" } else { "Eject SD Card" }, |s: &mut App, _| s.eject_card())
+            .id("eject-card")
+            .menu("Device")
+            .enabled(state.card && !state.saving),
+        MenuItem::new(if state.recording { "Stop Recording" } else { "Record Sound" }, |s: &mut App, _| s.toggle_recording())
+            .id("record")
+            .menu("Device")
+            .enabled(running)
+            .key_equivalent(key("cmd+shift+r")),
+        MenuItem::new(if state.playing { "Stop Playback" } else { "Play Recording" }, |s: &mut App, _| s.toggle_playback())
+            .id("play-recording")
+            .menu("Device")
+            .enabled(state.recorded && !state.recording)
+            .key_equivalent(key("cmd+shift+p")),
+        MenuItem::new(if state.labels { "Hide Keys" } else { "Show Keys" }, |s: &mut App, _| s.toggle_labels())
+            .id("keys")
+            .menu("View")
+            .enabled(running)
+            .key_equivalent(key("cmd+k")),
+        MenuItem::new(if inspecting { "Hide Inspector" } else { "Show Inspector" }, |s: &mut App, tx| s.toggle_inspector(tx))
+            .id("inspector")
+            .menu("View")
+            .enabled(running)
+            .key_equivalent(key("cmd+alt+i")),
+        MenuItem::new(if state.full_screen { "Exit Full Screen" } else { "Enter Full Screen" }, |_: &mut App, tx| tx.toggle_full_screen())
+            .id("full-screen")
+            .menu("View")
+            .key_equivalent(key("ctrl+cmd+f")),
+        // Also in View, which has the shortcut. Help is where people look for it.
+        MenuItem::new(if state.labels { "Hide Keys on the Panel" } else { "Show Keys on the Panel" }, |s: &mut App, _| s.toggle_labels())
+            .id("help-keys")
+            .menu("Help")
+            .enabled(running),
+        MenuItem::new("Button Combinations", |s: &mut App, tx| s.read_guide(COMBINATIONS, tx)).id("help-combinations").menu("Help"),
+        MenuItem::new("Emulator Guide", |s: &mut App, tx| s.read_guide(GUIDE, tx)).id("help-guide").menu("Help"),
+        MenuItem::new("Roland's TR-8S Reference Manual (PDF)", |s: &mut App, tx| {
+            if let Err(e) = tx.open_url(MANUAL) {
+                s.say(format!("Can't open the manual: {e}"));
+            }
+        })
+        .id("help-manual")
+        .menu("Help"),
+    ]
+}
+
+/// The guides, from this crate's folder.
+const COMBINATIONS: &str = "../docs/key-combinations.md";
+const GUIDE: &str = "../README.md";
+/// For v3.00, on Roland's site.
+const MANUAL: &str = "https://static.roland.com/assets/media/pdf/TR-8S_Reference_eng05_W.pdf";
+
+/// Where a guide is: in the source this was built from, as the app is run from there.
+fn guide(path: &str) -> std::io::Result<PathBuf> {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join(path).canonicalize()
+}
+
+fn c(s: &str) -> Color {
+    rune::hex(s).expect("colour literal")
+}
+
+fn toolbar(app: &App, ui: Ui, cx: &Cx<App>) -> El {
+    // Room for the window's buttons, which full screen hides.
+    let leading = if cx.is_full_screen() { 20.0 } else { cx.chrome_insets().leading.max(80.0) + 8.0 };
+    let mut bar = row().key("toolbar").w_full().h(TOOLBAR).center_y().gap(4.0).pl(leading).pr(12.0).fill(ui.chrome).window_drag();
+    let Some(run) = &app.run else { return bar.child(t("TR-8S", STRONG, ui.ink)) };
+    let paused = app.frame.paused;
+    let state = match &app.frame.fault {
+        Some(_) => "Stopped".to_string(),
+        None if paused => "Paused".into(),
+        None if app.frame.recording.is_some() => {
+            let slow = if app.frame.speed > 0.0 && app.frame.speed < 0.9 { format!(", at {:.0}% speed", app.frame.speed * 100.0) } else { String::new() };
+            format!("Recording {:.1} s{slow}", app.frame.recording.unwrap() as f64 / 1000.0)
+        }
+        // Say so only when it matters: at full speed there is nothing to add.
+        None if app.frame.speed > 0.0 && app.frame.speed < 0.9 => format!("Running at {:.0}% speed", app.frame.speed * 100.0),
+        None if !app.sound => "Running, sound off".into(),
+        None => match app.frame.quality {
+            Some(q) if q < 0.95 => format!("Running, sound at {:.0}% quality", q * 100.0),
+            _ if app.usb_sound && app.also => "Running, sound to USB and this Mac".into(),
+            _ if app.usb_sound => "Running, sound to USB".into(),
+            _ => "Running".into(),
+        },
+    };
+    bar = bar
+        .child(col().child(t(if run.media.known { "TR-8S v3.00" } else if run.media.usbdiag { "usbdiag" } else { "TR-8S" }, STRONG, ui.ink)).child(t(state, SMALL, ui.dim)).help(run.name.clone()))
+        .child(el().grow(1.0));
+    let latches = app.hands.latches();
+    if app.hands.armed || !latches.is_empty() {
+        let text = if app.hands.armed { "Press the button to hold".into() } else { format!("Holding {}  ✕", latches.iter().map(|&id| front::button_name(id)).collect::<Vec<_>>().join(" + ")) };
+        bar = bar.child(
+            el().key("let-go")
+                .role("button")
+                .label(text.clone())
+                .help("Let go (Esc)")
+                .focusable(true)
+                .h(26.0)
+                .px(12.0)
+                .center()
+                .radius(13.0)
+                .fill(c("#ffc83d"))
+                .on_press(|s: &mut App| s.drop_latches())
+                .child(t(text, STRONG, c("#1c1d20")).a11y_hidden()),
+        );
+    }
+    bar = bar
+        .child(icon_button(ui, "Hold", "Hold the next button you press down (⌘L). Right-clicking a button does it too.", Glyph::Lock, app.hands.armed, |s: &mut App, _| s.hold_next()))
+        .child(icon_button(ui, "Keys", if app.labels { "Hide keys (⌘K)" } else { "Show the key for every control (⌘K)" }, Glyph::Keyboard, app.labels, |s: &mut App, _| s.toggle_labels()));
+    let recording = app.frame.recording.is_some();
+    bar = bar.child(icon_button(
+        ui,
+        if recording { "Stop recording" } else { "Record sound" },
+        if recording { "Stop recording (⇧⌘R)" } else { "Record what you hear (⇧⌘R)" },
+        Glyph::Record,
+        recording,
+        |s: &mut App, _| s.toggle_recording(),
+    ));
+    let help = if app.sound { "Turn sound off (⇧⌘M)" } else { "Turn sound on (⇧⌘M)" };
+    bar = bar.child(icon_button(ui, "Sound", help, Glyph::Speaker, app.sound, |s: &mut App, _| s.toggle_sound()));
+    bar = bar
+        .child(icon_button(ui, if paused { "Resume" } else { "Pause" }, if paused { "Resume (⌘P)" } else { "Pause (⌘P)" }, if paused { Glyph::Play } else { Glyph::Pause }, paused, |s: &mut App, _| s.toggle_pause()))
+        .child(icon_button(ui, "Restart", "Restart (⌘R)", Glyph::Restart, false, |s: &mut App, _| s.restart()))
+        .child(icon_button(ui, "Files", "Firmware, kits and samples (⇧⌘O)", Glyph::Folder, app.form_open, |s: &mut App, _| s.toggle_form()))
+        .child(icon_button(ui, "Inspector", "Inspector (⌥⌘I)", Glyph::Sidebar, app.inspecting, |s: &mut App, tx| s.toggle_inspector(tx)));
+    bar
+}
+
+fn view(app: &App, cx: &mut Cx<App>) -> El {
+    app.focused.set(cx.window_focused());
+    app.full_screen.set(cx.is_full_screen());
+    app.size.set((cx.window_width(), cx.window_height()));
+    // Clicking a control must not move Space away from START / STOP.
+    cx.keyboard_focus_only();
+    let dark = match std::env::var("TR8S_APPEARANCE").as_deref() {
+        Ok("dark") => true,
+        Ok("light") => false,
+        _ => cx.system_dark(),
+    };
+    let ui = Ui::new(dark);
+    let height = cx.window_height() - TOOLBAR - 1.0;
+    let body = if !app.choosing() {
+        let side = if app.inspecting { inspector::WIDTH + 1.0 } else { 0.0 };
+        let height = height - panel::hint_height(app);
+        // In a window too narrow for both, the inspector covers the panel's end.
+        let panel = panel::view(app, &app.frame, ui, (cx.window_width() - side).max(panel::MIN.0), height);
+        let mut body = el().w_full().h(height).child(panel);
+        if app.inspecting {
+            let inspector = inspector::view(app, &app.frame, &app.details, ui, height);
+            body = body.child(row().absolute(cx.window_width() - side, 0.0).child(vrule(ui)).child(inspector));
+        }
+        if app.labels {
+            body = col().w_full().child(body).child(panel::hint(app, ui));
+        }
+        body
+    } else {
+        files::view(app, ui, height)
+    };
+    let mut window = col()
+        .w_full()
+        .h_full()
+        .fill(ui.well)
+        .on_drop_files(|s: &mut App, files, _| s.take_files(files))
+        .child(toolbar(app, ui, cx))
+        .child(hrule(ui))
+        .child(body);
+    let fault = app.frame.fault.clone().filter(|_| app.run.is_some());
+    if let Some(message) = fault.or_else(|| app.message.as_ref().map(|m| m.0.clone())) {
+        window = window.child(
+            row().absolute(0.0, TOOLBAR + 10.0).w_full().justify_center().child(
+                row().h(34.0).px(16.0).center_y().radius(8.0).fill(ui.ink).shadow(6.0, 20.0, Color::BLACK.alpha(0.35)).role("status").child(t(message, BODY, ui.well)),
+            ),
+        );
+    }
+    window
+}
+
+// ---- Pictures --------------------------------------------------------------------------------
+
+/// Replace the live run with one driven to a known moment, so pictures are repeatable.
+fn still(app: &mut App, script: &[(u64, &[Command])], end: u64) {
+    let Some(run) = &mut app.run else { return };
+    let mut r = Runner::new(&run.media);
+    for (at, commands) in script {
+        r.run_until(*at);
+        for c in *commands {
+            r.apply(match *c {
+                Command::Button(id, down) => Command::Button(id, down),
+                Command::Value(id, v) => {
+                    app.values[id as usize] = v;
+                    Command::Value(id, v)
+                }
+                Command::Encoder(n, by) => Command::Encoder(n, by),
+                Command::Pad(f) => Command::Pad(f),
+                Command::Midi(at, ref bytes) => Command::Midi(at, bytes.clone()),
+                Command::Card(ref slot) => Command::Card(slot.clone()),
+                Command::Pause(p) => Command::Pause(p),
+                Command::ExtIn(ref plug) => Command::ExtIn(plug.clone()),
+                Command::Dump(ref path) => Command::Dump(path.clone()),
+                Command::Quit => Command::Quit,
+                Command::Usb(on) => Command::Usb(on),
+                Command::Record(on) => Command::Record(on),
+                Command::Sound(on) => Command::Sound(on),
+                Command::Also(on) => Command::Also(on),
+            });
+        }
+    }
+    r.run_until(end);
+    app.frame = r.frame();
+    app.details = r.details();
+    app.message = None;
+    run.still = true;
+    run.engine = Box::new(Still(app.frame.clone(), app.details.clone()));
+}
+
+const fn tap(id: u8) -> [Command; 2] {
+    [Command::Button(id, true), Command::Button(id, false)]
+}
+
+type Scene = (&'static str, fn(&mut App));
+
+/// Pictures to render with `--snap FILE --scene NAME`, from the files given on the command line. Debug
+/// builds only, and without sound.
+const SCENES: &[Scene] = &[
+    ("ready", |s| still(s, &[], 5000)),
+    ("files", |s| {
+        still(s, &[], 5000);
+        s.toggle_form();
+    }),
+    ("start", |s| {
+        s.run = None;
+        s.form = Default::default();
+        s.message = None;
+    }),
+    ("playing", |s| {
+        let levels = [
+            Command::Value(front::LANES[0][0], 220),
+            Command::Value(front::LANES[1][0], 190),
+            Command::Value(front::LANES[2][0], 90),
+            Command::Value(front::LANES[6][0], 160),
+            Command::Value(front::LANES[7][0], 205),
+            Command::Value(front::LANES[0][3], 60),
+            Command::Value(front::LANES[7][2], 210),
+        ];
+        still(s, &[(4000, &levels), (6000, &tap(front::TR_REC)), (6300, &tap(front::START))], 9000)
+    }),
+    ("keys", |s| {
+        s.labels = true;
+        still(s, &[(4000, &tap(front::TR_REC)), (4300, &tap(front::START))], 6000)
+    }),
+    ("holding", |s| {
+        s.labels = true;
+        s.latch(front::SHIFT);
+        still(s, &[(4000, &[Command::Button(front::SHIFT, true)])], 5000)
+    }),
+    ("holding-pattern", |s| {
+        s.labels = true;
+        s.latch(front::PTN_SELECT);
+        still(s, &[(4000, &[Command::Button(front::PTN_SELECT, true)])], 5000)
+    }),
+    ("inspector", |s| {
+        s.inspecting = true;
+        still(s, &[(5000, &tap(front::START))], 9000)
+    }),
+    ("midi", |s| {
+        s.inspecting = true;
+        s.tab = inspector::Tab::Midi;
+        still(s, &[(5000, &tap(front::START))], 9000)
+    }),
+    ("recorded", |s| {
+        still(s, &[(5000, &tap(front::START))], 9000);
+        s.take = Some(Arc::new(vec![[0.0; 2]; 9600]));
+    }),
+    ("recording", |s| {
+        still(s, &[(5000, &tap(front::START))], 5400);
+        s.frame.recording = Some(1200);
+        s.frame.speed = 0.42;
+        let details = s.details.clone();
+        s.run.as_mut().unwrap().engine = Box::new(Still(s.frame.clone(), details));
+    }),
+    ("kit", |s| still(s, &[(4000, &tap(front::KIT)), (4500, &[Command::Encoder(0, 1)])], 5500)),
+    ("colours", |s| {
+        // KIT EDIT, 75 parameters on to COLOR, then each fader picks its own colour.
+        let shift = [Command::Button(front::SHIFT, true)];
+        let kit = tap(front::KIT);
+        let close = [Command::Button(front::SHIFT, false)];
+        let turn = [Command::Encoder(0, 1)];
+        let enter = tap(front::ENTER);
+        let sliders: Vec<_> = (0..11).map(|n| Command::Value(front::LANES[n][0], (n * 25) as u8)).collect();
+        let mut script: Vec<(u64, &[Command])> = vec![(4000, &shift), (4100, &kit), (4400, &close)];
+        script.extend((0..75).map(|n| (4600 + 60 * n, &turn[..])));
+        script.extend([(9300, &enter[..]), (9700, &sliders[..])]);
+        still(s, &script, 10500)
+    }),
+];
+
+const USAGE: &str = "usage: tr8s-app [FIRMWARE.bin] [--flash BOOT_FLASH_DUMP.bin] [--nor SAMPLE_FLASH_DUMP.bin] [--sd CARD.img|blank:MB] [--ext-in SOUND.wav] [--no-save] [--usb]\n\nKits, patterns and settings you store with WRITE are kept in ~/Library/Application Support/TR-8S Emulator.\n--no-save starts from the files as they are, and keeps nothing.";
+
+#[derive(Debug, Default, PartialEq)]
+struct Arguments {
+    image: Option<PathBuf>,
+    flash: Option<PathBuf>,
+    nor: Option<PathBuf>,
+    card: Option<String>,
+    ext_in: Option<PathBuf>,
+    no_save: bool,
+    /// Whether to start with USB connected.
+    usb: bool,
+}
+
+/// Rune reads its own options (`--snap`, `--scene`, ...) from the same line, so those are passed over.
+fn arguments(args: impl Iterator<Item = String>) -> Arguments {
+    let (mut found, mut option) = (Arguments::default(), None);
+    for arg in args {
+        if arg == "--usb" {
+            (found.usb, option) = (true, None);
+            continue;
+        }
+        match option.take().as_deref() {
+            Some("--flash") => found.flash = Some(arg.into()),
+            Some("--nor") => found.nor = Some(arg.into()),
+            Some("--sd") => found.card = Some(arg),
+            Some("--ext-in") => found.ext_in = Some(arg.into()),
+            _ if arg == "--no-save" => found.no_save = true,
+            Some(_) if !arg.starts_with("--") => {}
+            _ if arg.starts_with("--") => option = Some(arg),
+            _ => found.image = Some(arg.into()),
+        }
+    }
+    found
+}
+
+/// The window and everything that hears the keyboard, but for the menus.
+fn window(app: App, min_height: f32) -> Window<App> {
+    let spec = AppSpec {
+        min_size: Some((panel::MIN.0, min_height)),
+        poll: Some(poll),
+        on_key: Some(key_down),
+        scenes: SCENES,
+        setup: Some(|s: &mut App, waker| {
+            s.waker = Some(waker);
+            // Runs started before there was a window had nothing to wake.
+            if s.run.as_ref().is_some_and(|r| !r.still) {
+                s.restart();
+            }
+        }),
+        ..AppSpec::without_init("TR-8S", (1320.0, 850.0), view)
+    };
+    Window::new(spec).with_state(app).titlebar(Titlebar::new(TOOLBAR)).on_key_up_capture(key_up).on_modifiers(modifiers).on_quit(|s: &mut App, _: &mut Tx| s.close())
+        // From Finder, or dropped on the Dock icon.
+        .on_open_files(|s: &mut App, files, _| s.take_files(files))
+}
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    if std::env::args().any(|a| a == "--help" || a == "-h") {
+        println!("{USAGE}");
+        return Ok(());
+    }
+    let picture = std::env::args().any(|a| a == "--snap");
+    // Rune leaves this out of release builds, which would open a window and play aloud instead.
+    if picture && !cfg!(debug_assertions) {
+        return Err("--snap needs a debug build: leave out --release".into());
+    }
+    if std::env::args().any(|arg| arg == "--lab") {
+        return Err("Build tr8s-app with --features lab to use --lab".into());
+    }
+    let args = std::env::args().skip(1);
+    let arguments = arguments(args);
+    let read = |p: &PathBuf| std::fs::read(p).map(Arc::new).map_err(|e| format!("{}: {e}", p.display()));
+    let mut app = App::new();
+    app.sound = !picture;
+    app.flash = arguments.flash.as_ref().map(read).transpose()?;
+    app.nor = arguments.nor.as_ref().map(read).transpose()?;
+    app.originals.extend(arguments.flash.iter().chain(&arguments.nor).cloned());
+    let given = arguments.flash.is_some() || arguments.nor.is_some();
+    app.files = recent::Files { firmware: None, flash: arguments.flash.clone(), samples: arguments.nor.clone() };
+    // Pictures show the files as they are, too.
+    if !arguments.no_save && !std::env::args().any(|a| a == "--snap") {
+        app.folder = keeper::folder();
+    }
+    // Shown until someone turns them off.
+    app.labels = !picture && app.labels_file().is_none_or(|f| !f.exists());
+    if app.flash.as_ref().is_some_and(|f| f.len() != FLASH_SIZE) {
+        return Err(format!("--flash: a boot flash dump is {FLASH_SIZE} bytes").into());
+    }
+    if let Some(name) = arguments.card {
+        let card = Card::named(&name).map_err(|e| format!("--sd {name}: {e}"))?.share();
+        app.slot = Some(Slot { name, card });
+    }
+    if let Some(path) = arguments.ext_in {
+        app.plug = Some(Plug::file(&path).map_err(|e| format!("--ext-in {}: {e}", path.display()))?);
+    }
+    app.usb = arguments.usb;
+    let image = arguments.image;
+    app.read_recent();
+    // With room for the keys' hints, as they can be turned on at any size.
+    let min_height = panel::MIN.1 + panel::HINT + TOOLBAR + 1.0;
+    if let Some(image) = image {
+        app.open(&[image]);
+    } else if !given {
+        app.open_last();
+    }
+    if app.run.is_none() && app.form == recent::Files::default() {
+        app.form = app.files.clone();
+    }
+    let handle = app.handle.clone();
+    let window = window(app, min_height);
+    let _ = handle.set(window.handle());
+    menus(Menu::default()).into_iter().fold(window, |w, item| w.menu_item(item)).run();
+    Ok(())
+}
+
+#[cfg(test)]
+pub mod tests {
+    use super::*;
+
+    /// A file of your own. None is in the repository, so tests that need one look in `files/`.
+    pub fn local(name: &str) -> Option<PathBuf> {
+        let found = Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().map(|d| d.join("files").join(name)).find(|p| p.exists());
+        if found.is_none() {
+            eprintln!("SKIPPED: files/{name} not found");
+        }
+        found
+    }
+
+    pub fn image() -> Option<PathBuf> {
+        local("firmware.bin")
+    }
+
+    fn wait(app: &mut App, what: impl Fn(&Frame) -> bool) -> bool {
+        let start = Instant::now();
+        while start.elapsed() < Duration::from_secs(15) {
+            app.frame = app.run.as_ref().unwrap().engine.frame();
+            if what(&app.frame) {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        false
+    }
+
+    #[test]
+    fn a_file_that_is_not_firmware_leaves_the_app_as_it_was() {
+        let mut app = App::new();
+        app.open(&["/dev/null".into()]);
+        assert!(app.run.is_none());
+        assert!(app.message.unwrap().0.contains("isn't a TR-8S main image"));
+    }
+
+    #[test]
+    fn a_dialog_that_cannot_be_shown_says_so() {
+        // Only there with Rune's `native-file-dialog` feature: without it no dialog opens.
+        let _ = rune::FileDialogs::native();
+        let mut app = App::new();
+        assert_eq!(app.picked::<PathBuf>(Ok(None)), None);
+        assert!(app.message.is_none(), "cancelling isn't an error");
+        assert_eq!(app.picked(Ok(Some(PathBuf::from("a.bin")))), Some("a.bin".into()));
+        assert_eq!(app.picked::<PathBuf>(Err(rune::FileDialogError("no window".into()))), None);
+        assert_eq!(app.message.unwrap().0, "Couldn't show the file dialog: no window");
+    }
+
+    /// As usbdiag's own host tool does it, through the ports other programs see.
+    #[test]
+    fn usbdiag_opens_from_its_update_and_answers_other_programs() {
+        let Some(update) = local("usbdiag.bin") else { return };
+        let media = Media::firmware(std::fs::read(update).unwrap()).unwrap();
+        assert!(media.usbdiag && !media.known);
+        let mut r = Runner::new(&media);
+        r.open_usb_ports();
+        r.apply(Command::Usb(true));
+        r.run_until(800);
+        let details = r.details();
+        assert_eq!((details.usb.as_str(), &details.usb_ports[..]), ("libre-tr8s usbdiag 0.6", &["usbdiag 0.6 (emulator)".to_string()][..]));
+
+        // Found by its number, as an emulator may be running with a port of the same name.
+        let (from, to) = r.usb_port_ids()[0];
+        let client = coremidi::Client::new("TR-8S test").unwrap();
+        let (tx, rx) = channel();
+        let input = client.input_port("in", move |packets| packets.iter().for_each(|p| drop(tx.send(p.data().to_vec())))).unwrap();
+        input.connect_source(&coremidi::Source::from_unique_id(from).unwrap()).unwrap();
+        let out = client.output_port("out").unwrap();
+        out.send(&coremidi::Destinations.into_iter().find(|d| d.unique_id() == Some(to)).unwrap(), &coremidi::PacketBuffer::new(0, &[0xf0, 0x7d, 0, 0xf7])).unwrap();
+        let (start, mut got) = (Instant::now(), vec![]);
+        while got.last() != Some(&0xf7) && start.elapsed() < Duration::from_secs(10) {
+            r.run_until(r.ms() + 5);
+            got.extend(rx.try_iter().flatten());
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert_eq!(got, [0xf0, 0x7d, 0, 5, 0, 3, 0xf7]);
+        assert_eq!(r.details().usb_received, 4);
+        r.apply(Command::Usb(false));
+        r.run_until(r.ms() + 50);
+        assert_eq!(r.details().usb_ports, ["none"]);
+    }
+
+    #[test]
+    fn arguments_leave_runes_options_alone() {
+        let parse = |line: &str| arguments(line.split(' ').map(String::from));
+        let image = Some("a.bin".into());
+        assert_eq!(parse("a.bin --snap x.png --scene kit"), Arguments { image: image.clone(), ..Default::default() });
+        let all = Arguments { image, flash: Some("f.bin".into()), nor: Some("n.bin".into()), card: Some("c.img".into()), ext_in: Some("e.wav".into()), no_save: true, usb: true };
+        assert_eq!(parse("--flash f.bin --scale 2 --no-save --usb a.bin --nor n.bin --sd c.img --ext-in e.wav"), all);
+    }
+
+    #[test]
+    fn a_card_stays_until_ejected_and_saves_to_a_file() {
+        let dir = std::env::temp_dir().join(format!("tr8s-app-card-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (image, copy) = (dir.join("card.IMG"), dir.join("copy.img"));
+        std::fs::write(&image, vec![7; 1 << 20]).unwrap();
+        let mut app = App::new();
+        // As if dropped on the window.
+        app.open(std::slice::from_ref(&image));
+        let state = app.menu_state();
+        assert!(state.card && !state.unsaved, "{:?}", app.message);
+        let slot = app.slot.clone().unwrap();
+        assert_eq!(slot.about(), "1 MB");
+        slot.card.lock().unwrap().write(3, [9; card::BLOCK]);
+        assert!(app.menu_state().unsaved);
+        app.insert_card("blank:64");
+        assert_eq!(app.slot.as_ref().unwrap().about(), "1 MB, 0.5 KB not saved");
+        app.save_card(copy.clone());
+        let how = app.saving.take().unwrap().recv().unwrap();
+        assert_eq!(how, "Saved the card as copy.img.");
+        assert!(!app.menu_state().unsaved);
+        assert!(std::fs::read(&image).unwrap().iter().all(|&b| b == 7));
+        assert_eq!(std::fs::read(&copy).unwrap()[3 * 512], 9);
+        app.eject_card();
+        app.insert_card("blank:2048");
+        assert_eq!(app.slot.as_ref().unwrap().about(), "2 GB");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Presses a button for as long as a person would, and gives the firmware time to answer.
+    fn tap(app: &mut App, id: u8) {
+        app.press(id);
+        app.release(id);
+        let from = app.run.as_ref().unwrap().engine.frame().ms;
+        assert!(wait(app, |f| f.ms > from + 300), "stands still");
+    }
+
+    /// Sets the LCD contrast to 7 from the 5 of the empty memory, and stores that with WRITE.
+    fn store_contrast(app: &mut App) {
+        assert_eq!(contrast(app), "5");
+        tap(app, front::ENTER);
+        app.turn(0, 2);
+        assert!(wait(app, |f| f.text().ends_with('7')), "{}", app.frame.text());
+        tap(app, front::WRITE);
+        assert!(wait(app, |f| f.text().contains("System")), "{}", app.frame.text());
+        tap(app, front::ENTER);
+        assert!(wait(app, |f| f.text().contains("System Write?")), "{}", app.frame.text());
+        app.press(front::ENTER);
+        app.release(front::ENTER);
+        assert!(wait(app, |f| f.text().contains("Completed!")), "{}", app.frame.text());
+    }
+
+    /// Waits for the start, and reads the contrast under UTILITY.
+    fn contrast(app: &mut App) -> String {
+        assert!(wait(app, |f| f.text().contains("PTN_001")), "{}", app.frame.text());
+        tap(app, front::UTILITY);
+        assert!(wait(app, |f| f.text().contains("LCD Contrast")), "{}", app.frame.text());
+        app.frame.text().split(' ').next_back().unwrap().into()
+    }
+
+    fn files(dir: &Path, ending: &str) -> Vec<PathBuf> {
+        std::fs::read_dir(dir).unwrap().map(|f| f.unwrap().path()).filter(|p| p.to_string_lossy().ends_with(ending)).collect()
+    }
+
+    #[test]
+    fn what_is_stored_outlasts_the_app_until_the_original_is_asked_for() {
+        let Some(image) = image() else { return };
+        let dir = std::env::temp_dir().join(format!("tr8s-app-keep-{}", std::process::id()));
+        let app = || {
+            let mut app = App::new();
+            app.sound = false;
+            app.folder = Some(dir.clone());
+            app.open(std::slice::from_ref(&image));
+            app
+        };
+        let mut first = app();
+        store_contrast(&mut first);
+        // At once, before anything was saved by itself.
+        first.close();
+        drop(first);
+        assert_eq!(files(&dir, ".tr8smem").len(), 1);
+
+        let mut second = app();
+        // Meanwhile another one must leave the file alone, and says so.
+        let third = app();
+        assert!(third.message.as_ref().unwrap().0.contains("won't be saved"), "{:?}", third.message);
+        drop(third);
+        assert_eq!(contrast(&mut second), "7");
+        assert!(second.frame.kept);
+        // All of the memory, as another firmware could start from. Never over a file it started from.
+        second.save_dump(image.clone());
+        assert!(second.message.as_ref().unwrap().0.contains("Choose another name"));
+        let whole = dir.join("whole.bin");
+        second.save_dump(whole.clone());
+        second.restart_original();
+        assert_eq!(std::fs::metadata(&whole).unwrap().len(), FLASH_SIZE as u64);
+        assert_eq!(contrast(&mut second), "5");
+        assert!(!second.frame.kept);
+        let aside = files(&dir, "set aside 1.tr8smem");
+        assert_eq!((aside.len(), files(&dir, ".tr8smem").len()), (1, 1));
+        second.open(&aside);
+        assert!(second.message.as_ref().unwrap().0.contains("Opened the saved memory"), "{:?}", second.message);
+        assert_eq!(contrast(&mut second), "7");
+        drop(second);
+
+        // A damaged file is kept, and doesn't stop the app.
+        let file = files(&dir, "empty.tr8smem").remove(0);
+        std::fs::write(&file, "not this").unwrap();
+        let mut fourth = app();
+        assert!(fourth.message.as_ref().unwrap().0.contains("can't be read"), "{:?}", fourth.message);
+        assert_eq!(contrast(&mut fourth), "5");
+        assert_eq!(std::fs::read(&files(&dir, "damaged 1.tr8smem")[0]).unwrap(), b"not this");
+        drop(fourth);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn memory_saves_itself_while_the_firmware_runs() {
+        let Some(image) = image() else { return };
+        let dir = std::env::temp_dir().join(format!("tr8s-app-autosave-{}", std::process::id()));
+        let mut app = App::new();
+        app.sound = false;
+        app.folder = Some(dir.clone());
+        app.open(&[image]);
+        store_contrast(&mut app);
+        let start = Instant::now();
+        while files(&dir, ".tr8smem").is_empty() {
+            assert!(start.elapsed() < Duration::from_secs(15), "{}", app.run.as_ref().unwrap().engine.details().keeping);
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        // It is whole as soon as it is there.
+        assert!(!Memory::read(&std::fs::read(&files(&dir, ".tr8smem")[0]).unwrap()).unwrap().is_empty());
+        drop(app);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_wav_file_goes_into_ext_in_and_stays_through_a_restart() {
+        let Some(image) = image() else { return };
+        let path = std::env::temp_dir().join(format!("tr8s-ext-in-{}.WAV", std::process::id()));
+        std::fs::write(&path, tr8s_emu::wav::stereo((0..960).map(|i| [if i % 96 < 48 { 0.5 } else { -0.5 }; 2]))).unwrap();
+        let mut app = App::new();
+        app.open(&[image]);
+        // As if dropped on the window.
+        app.open(std::slice::from_ref(&path));
+        let ready = |app: &mut App| {
+            let start = Instant::now();
+            while !app.check_input() {
+                assert!(start.elapsed() < Duration::from_secs(5), "nothing got ready");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        };
+        ready(&mut app);
+        std::fs::remove_file(&path).unwrap();
+        assert!(app.menu_state().plugged, "{:?}", app.message);
+        let level = |app: &App, want: std::ops::Range<f32>| {
+            let start = Instant::now();
+            while !want.contains(&app.run.as_ref().unwrap().engine.details().ext_in) {
+                assert!(start.elapsed() < Duration::from_secs(15), "no level in {want:?}");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        };
+        level(&app, 0.49..0.51);
+        app.restart();
+        level(&app, 0.49..0.51);
+        app.plug(None);
+        level(&app, 0.0..0.001);
+        app.open(&["missing.wav".into()]);
+        ready(&mut app);
+        assert!(!app.menu_state().plugged && app.message.is_some());
+    }
+
+    #[test]
+    fn live_input_goes_into_ext_in_until_it_is_lost() {
+        let Some(image) = image() else { return };
+        let mut app = App::new();
+        app.open(&[image]);
+        assert!(!app.menu_state().opening && app.plug.is_none(), "nothing listens unasked");
+        let (live, feeder) = Listening::synthetic();
+        // As if macOS had just given its permission.
+        let (tx, rx) = channel();
+        app.opening = Some(rx);
+        tx.send(Ok(Plug::Live(live))).unwrap();
+        assert!(app.check_input() && app.menu_state().plugged);
+        let start = Instant::now();
+        while app.run.as_ref().unwrap().engine.details().ext_in < 0.4 {
+            assert!(start.elapsed() < Duration::from_secs(15), "nothing arrives");
+            feeder.push_sine(440.0, 0.5, 960);
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        feeder.disconnect("unplugged");
+        assert!(app.check_input() && app.plug.is_none());
+        assert!(app.message.as_ref().unwrap().0.contains("unplugged"));
+    }
+
+    /// Everything but the loudspeaker, for a while: `cargo test --release live_sound -- --nocapture`.
+    #[test]
+    fn live_sound_keeps_up_with_the_clock() {
+        let Some(image) = image() else { return };
+        let mut app = App::new();
+        app.open(&[image]);
+        assert!(wait(&mut app, |f| f.text().contains("PTN_001")), "{}", app.frame.text());
+        app.press(front::START);
+        app.release(front::START);
+        assert!(wait(&mut app, |f| f.leds[27] > 100), "START doesn't light");
+        let engine = |app: &App| (app.run.as_ref().unwrap().engine.frame().ms, app.run.as_ref().unwrap().engine.details().sound.unwrap());
+        let (start, from) = (Instant::now(), engine(&app));
+        let mut slowest = 0;
+        for _ in 0..8 {
+            std::thread::sleep(Duration::from_millis(500));
+            let (ms, sound) = engine(&app);
+            let late = start.elapsed().as_millis() as i64 - (ms - from.0) as i64;
+            slowest = slowest.max(late);
+            let quality = app.run.as_ref().unwrap().engine.frame().quality.unwrap();
+            println!("late {late} ms, quality {quality:.2}, {:.0} ms kept ready, {} gaps", sound.0, sound.1 - from.1.1);
+        }
+        // Whatever else the Mac is doing, the sequencer must not fall behind.
+        assert!(slowest < 300, "{slowest} ms late");
+    }
+
+    /// The same for USB audio, into a pretended device, or with TR8S_DEVICE=1 the installed one. Prints what
+    /// it costs beside the loudspeakers: `cargo test --release usb_sound -- --nocapture`.
+    #[test]
+    fn usb_sound_plays_into_the_device() {
+        let Some(image) = image() else { return };
+        let dump = |name: &str| local(name).map(|path| Arc::new(std::fs::read(path).unwrap()));
+        let mut media = Media::firmware(std::fs::read(&image).unwrap()).unwrap();
+        media.flash = dump("boot-flash.bin");
+        media.nor = dump("sample-flash.bin");
+        if media.flash.is_none() {
+            return;
+        }
+        let mut r = Runner::new(&media);
+        r.run_until(4000);
+        r.apply(Command::Button(front::START, true));
+        r.apply(Command::Button(front::START, false));
+        let steps = |r: &mut Runner, n| {
+            let start = Instant::now();
+            for _ in 0..n {
+                r.sound_step();
+            }
+            start.elapsed().as_secs_f64() * 1000.0 / n as f64
+        };
+        for round in 0..3 {
+            for (to, also) in [(To::Speakers, false), (To::Usb, false), (To::Usb, true)] {
+                r.apply(Command::Also(also));
+                r.apply(Command::Usb(to == To::Usb));
+                r.apply(Command::Sound(Some(to)));
+                r.apply(Command::Record(true));
+                steps(&mut r, 1000);
+                let load = steps(&mut r, 1000);
+                r.apply(Command::Record(false));
+                println!("round {round}, {to:?}, here too {also}: {load:.2} ms a millisecond at {:.0}% quality", r.frame().quality.unwrap() * 100.0);
+                assert!(r.take.take().unwrap()[96_000..].iter().any(|s| s[0].abs() > 1e-3), "{to:?} is silent");
+                let usb = &r.m.bus.io.dsp.audio.usb;
+                assert_eq!(usb.to_computer, if to == To::Usb { 14 } else { 0 });
+                assert!(usb.received.is_empty(), "kept for nobody");
+            }
+        }
+        r.apply(Command::Usb(false));
+        r.apply(Command::Sound(Some(To::Speakers)));
+        assert!(r.silent.is_none());
+    }
+
+    #[test]
+    fn sound_leaves_usb_when_the_cable_is_pulled() {
+        let mut app = App::new();
+        app.toggle_usb_sound();
+        assert!(app.usb && app.output() == Some(To::Usb));
+        app.toggle_usb();
+        assert_eq!(app.output(), Some(To::Speakers));
+        app.toggle_usb_sound();
+        app.toggle_sound();
+        assert!(app.output().is_none() && app.usb_sound);
+    }
+
+    /// macOS slows a real-time thread to a crawl if it works too long without a pause.
+    #[test]
+    fn starting_with_sound_is_not_held_back() {
+        let Some(image) = image() else { return };
+        let mut app = App::new();
+        // With kits and patterns there is far more to do, if there are dumps.
+        let dump = |name: &str| local(name).map(|path| Arc::new(std::fs::read(path).unwrap()));
+        app.flash = dump("boot-flash.bin");
+        app.nor = dump("sample-flash.bin");
+        app.open(&[image]);
+        // The window starts it again once it is there.
+        app.restart();
+        let start = Instant::now();
+        assert!(wait(&mut app, |f| f.ms > 6000), "only {} ms after {:?}", app.frame.ms, start.elapsed());
+        println!("{} 6 s of device time took {:?}", app.frame.text(), start.elapsed());
+        assert!(start.elapsed() < Duration::from_secs(12), "{:?}", start.elapsed());
+    }
+
+    #[test]
+    fn the_live_firmware_runs_and_answers_a_quick_click() {
+        let Some(image) = image() else { return };
+        let mut app = App::new();
+        app.open(&[image]);
+        assert!(app.run.as_ref().unwrap().media.known);
+        assert!(wait(&mut app, |f| f.text().contains("PTN_001")), "{}", app.frame.text());
+        app.press(front::START);
+        app.release(front::START);
+        // START's light comes on.
+        assert!(wait(&mut app, |f| f.leds[27] > 100), "START doesn't light");
+        app.run.as_ref().unwrap().engine.send(Command::Midi(Instant::now(), vec![0x99, 36, 127]));
+        let start = Instant::now();
+        while app.run.as_ref().unwrap().engine.details().midi_received < 3 {
+            assert!(start.elapsed() < Duration::from_secs(15), "MIDI doesn't arrive");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        app.toggle_recording();
+        assert!(wait(&mut app, |f| f.recording >= Some(100)), "nothing recorded");
+        app.toggle_recording();
+        assert!(wait(&mut app, |f| f.recording.is_none()));
+        let take = app.run.as_ref().unwrap().engine.take().expect("a recording");
+        assert!(take.len() >= 9600, "{} samples", take.len());
+        app.toggle_pause();
+        std::thread::sleep(Duration::from_millis(100));
+        let stopped = app.run.as_ref().unwrap().engine.frame().ms;
+        std::thread::sleep(Duration::from_millis(100));
+        assert_eq!(app.run.as_ref().unwrap().engine.frame().ms, stopped);
+    }
+}
