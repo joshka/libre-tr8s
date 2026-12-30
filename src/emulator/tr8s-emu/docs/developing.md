@@ -12,10 +12,10 @@ Each crate is built on its own. Always use `--release` for tests, which otherwis
 (cd tr8s && cargo test --release --features probe)    # with the hooks for debuggers
 (cd tr8s-app && cargo test --release)    # macOS
 (cd usb-device && make test)             # macOS; installs nothing
-./check-files.sh                         # no firmware, dumps or sounds in the repository
+./check-files.sh                         # no firmware, dumps or sounds in this folder
 ```
 
-None of the firmware or dumps is in the repository. Tests that need one look in `files/` at its root:
+None of the firmware or dumps is in the repository. Tests that need one look in `files/`, in `src/emulator/tr8s-emu`:
 
 | File in `files/` | What it is |
 | --- | --- |

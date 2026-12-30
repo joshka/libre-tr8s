@@ -45,7 +45,7 @@ it falls back to an interpreter, which is slower and gives the same sound.
 ## Start
 
 It needs [Rust](https://rustup.rs) and one file, the v3.00 main image. Keep it at `files/firmware.bin`, as git
-ignores that folder. From the root of the repository:
+ignores that folder. From this folder, `src/emulator/tr8s-emu`:
 
 ```sh
 IMAGE="$PWD/files/firmware.bin"
@@ -286,7 +286,7 @@ quality of all channels alike, as the toolbar then says.
 
 #### usbdiag
 
-The app and `tr8s` also run libre-tr8s's [usbdiag](https://github.com/marekstodolny/libre-tr8s/releases/tag/usbdiag-v0.6.0), straight from its published update file. From the root of the repository:
+The app and `tr8s` also run libre-tr8s's [usbdiag](https://github.com/marekstodolny/libre-tr8s/releases/tag/usbdiag-v0.6.0), straight from its published update file. From this folder:
 
 ```sh
 USBDIAG="$PWD/files/usbdiag.bin"    # wherever you put the update file
@@ -315,7 +315,7 @@ last written to it. `nor` and `nordump` read the `--nor` dump, and `ff` where th
 
 ## Licence
 
-[MIT](LICENSE). That covers our emulator and its
+[MIT](LICENSE), unlike the rest of libre-tr8s. That covers everything in this folder, code and
 documentation, and gives no rights in Roland's firmware, sounds, manuals or trademarks. `tr8s/src/dsp` ports parts
 of Emilio Norrmann's [roland-plugout-reveng](https://github.com/enorrmann/roland-plugout-reveng), under [the same licence](tr8s/src/dsp/LICENSE-roland-plugout-reveng).
 
