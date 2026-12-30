@@ -12,7 +12,7 @@ tr8s bench FIRMWARE [--flash F] [--nor F]   # what live sound costs on this Mac
 `FIRMWARE` is a main image, or an update file such as usbdiag's. `MS` has to come straight
 after it. A misspelt option is ignored without a message, so check the spelling if one seems to do nothing.
 
-The examples below use these names, set in the root of the repository. The two dumps are your own, and optional:
+The examples below use these names, set in `src/emulator/tr8s-emu`. The two dumps are your own, and optional:
 
 ```sh
 IMAGE="$PWD/files/firmware.bin"

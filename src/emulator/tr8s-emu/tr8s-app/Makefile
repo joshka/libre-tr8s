@@ -4,9 +4,9 @@ NAME = TR-8S Emulator
 BUILT = target/$(NAME).app
 APPS = $(HOME)/Applications
 ICONS = target/AppIcon.iconset
-# The version is the one in Cargo.toml. The build is the number of commits, so it only goes up.
+# The version is the one in Cargo.toml. The build is the number of commits to the emulator, so it only goes up.
 VERSION := $(shell sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
-BUILD := $(shell git rev-list --count HEAD 2>/dev/null || echo 0)
+BUILD := $(shell git rev-list --count HEAD -- .. 2>/dev/null || echo 0)
 COMMIT := $(shell git describe --always --dirty=+changes --exclude='*' 2>/dev/null || echo unknown)
 
 app:
