@@ -479,11 +479,9 @@ the question turns to running a program of one's own on the device. The path is 
   **Blocked (by scope).** See [on-device DSP probing](internals/on-device-dsp-probing.md) and
   [DSP audio output path](internals/dsp-audio-output.md).
 
-- **T10 — step-clock internals.** The per-step flam/probability/sub-step emission and the exact
-  tempo→pulse-cadence arithmetic sit behind runtime-constructed C++ player vtables
-  (`vtable[+0x24]`) that a linear/Capstone scan cannot follow; a decompiler/data-flow tool was
-  unavailable in the analysis environment. The transport layer and tick distribution *are*
-  mapped. **Blocked.** See [step-clock.md](internals/step-clock.md).
+- **T10 — step-clock internals.** Mostly resolved: the player vtable is static, and the per-step
+  probability, flam and sub-step handling and the note each hit sends to CORE1 are now traced. The
+  exact tempo→pulse-cadence arithmetic is still open. See [step-clock.md](internals/step-clock.md).
 
 - **T20 — firmware-driven writer end-to-end.** A function-level emulator reproduces the writer
   by hand and produces a byte-accurate container, but the firmware's own top-level per-section

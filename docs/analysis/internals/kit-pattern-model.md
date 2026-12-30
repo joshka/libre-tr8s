@@ -18,8 +18,8 @@ The device's live state — the loaded kits, the patterns, the tone and sample t
 set of **fixed-stride record banks** in SDRAM. One static table describes them all, and the whole
 [parameter model](parameters.md) addresses into these records by group and id. This note maps the
 banks and the two most important records: the **KIT** and the **PTN** (pattern). The step words a
-pattern holds are the same ones the [step clock](step-clock.md) writes when a step fires, so this
-is the storage side of the sequencer play path.
+pattern holds are the ones the [step clock](step-clock.md) reads when a step fires, so this is the
+storage side of the sequencer play path.
 
 Addresses are from the v3.00 ARM image (base `0x60000000`); they are evidence, not code. Record
 field names are the device's own parameter names.
@@ -74,7 +74,8 @@ A pattern record is `0x5FB8` bytes: a `0x90`-byte **header**, then **ten variati
 
 The step words are addressed linearly: step word for track *t*, step *s* sits at block offset
 `0x04 + 0x40×t + 4×s`, i.e. parameter id `0x420 + 16×t + s`. That is **exactly** the id the
-[step clock](step-clock.md) writes when a step fires — the two subsystems meet here. [observed]
+[step clock](step-clock.md) reads when a step fires, and writes when a note is recorded live — the
+two subsystems meet here. [observed]
 
 608 step words is **38 tracks × 16 steps**, more than the 25 the printed pattern layout lists.
 They fall in three bands: tracks 0–11 are the drum-voice trigger lanes (including TRIG), tracks
@@ -89,7 +90,7 @@ copies the whole `0x5FB8`-byte record into a staging buffer, and a small header 
 `bank_base + kit×0x520 + block-offset` and bound the variation through a small byte map; the PTN
 family resolves the same way with its own stride. The second core does not materialise any address
 in these SDRAM record banks — the main-core parameter model owns them, consistent with the play
-path handing voice-start downstream by parameter id rather than by pointer. [observed]
+path sending CORE1 a note message rather than a pointer. [observed]
 
 ## Known / inferred / unknown
 
