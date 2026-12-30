@@ -83,6 +83,12 @@ The PTN region is `12 * 0x40 = 0x300` bytes, so it ends exactly where the PRM re
 Each PTN step is one `u32`. `0x00000000` means **no step** (the step is off); any non-zero word is
 a step that is on, with its options packed as:
 
+![The 32 bits of a step word, from bit 31 on the left to bit 0 on the right, with each field labelled](../../assets/img/step-word.svg)
+
+*Example: a step at velocity 100 with the ALT sound, three sub-steps, a 70 % chance of playing and,
+when it plays, an 80 % chance of playing the sub-steps. Both chances are stored as the chance of
+**not** playing, in tenths. The word is made up for illustration, not taken from a pattern.*
+
 | bits | field | range | meaning |
 |---|---|---|---|
 | 0–7 | velocity | 1–127 | step on at this velocity; `0` in bits 0–7 ⇒ no step. `0x50` (80) is the default |
