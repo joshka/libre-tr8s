@@ -233,7 +233,7 @@ impl Machine {
         let end = self.now + cycles;
         self.bus.io.dsp.audio.player.gap = self.bus.io.nor.gap.clone();
         while self.now < end && self.stopped().is_none() {
-            self.quantum(end, |_, _| {});
+            self.quantum::<true>(end, |_, _| {});
         }
         self.find_stand_ins();
     }
@@ -275,16 +275,17 @@ impl Machine {
         self.run(ms * self.hz() / 1000);
     }
 
-    /// Like `run`, calling `each` before every instruction. Much slower.
+    /// Like `run`, with the same result, calling `each` before every instruction. Much slower.
     pub fn run_traced(&mut self, cycles: u64, mut each: impl FnMut(&mut Cpu, &mut Bus)) {
         let end = self.now + cycles;
         while self.now < end && self.stopped().is_none() {
-            self.quantum(end, &mut each);
+            self.quantum::<false>(end, &mut each);
         }
     }
 
+    /// `SKIP` leaves out turns of loops that wait, as in `skip.rs`.
     #[inline(always)]
-    fn quantum(&mut self, end: u64, mut each: impl FnMut(&mut Cpu, &mut Bus)) {
+    fn quantum<const SKIP: bool>(&mut self, end: u64, mut each: impl FnMut(&mut Cpu, &mut Bus)) {
         let interval = QUANTUM;
         let mut until = self.now + interval;
         if self.cpu.iter().all(Cpu::idle) {
@@ -298,11 +299,11 @@ impl Machine {
             let period = self.bus.io.dsp.cycles_per_sample;
             let mut edge = self.now + (period - self.now % period);
             while edge < until {
-                self.run_cores(edge, &mut each, false);
+                self.run_cores::<SKIP>(edge, &mut each, false);
                 edge += period;
             }
         }
-        self.run_cores(until, &mut each, true);
+        self.run_cores::<SKIP>(until, &mut each, true);
         self.now = until;
         self.bus.io.now = until;
         self.bus.poll_io();
@@ -321,7 +322,7 @@ impl Machine {
 
     /// Within one DSP sample, accesses still follow core order. Keep the
     /// existing SysTick cadence and the fast path for two idle cores.
-    fn run_cores(&mut self, until: u64, each: &mut impl FnMut(&mut Cpu, &mut Bus), end_quantum: bool) {
+    fn run_cores<const SKIP: bool>(&mut self, until: u64, each: &mut impl FnMut(&mut Cpu, &mut Bus), end_quantum: bool) {
         for i in 0..2 {
             let cpu = &mut self.cpu[i];
             if cpu.held_in_reset {
@@ -329,6 +330,7 @@ impl Machine {
                 continue;
             }
             self.bus.io.now = cpu.cycles;
+            cpu.skip_to = if SKIP { until } else { 0 };
             while cpu.cycles < until {
                 if cpu.check {
                     cpu.service(&mut self.bus);

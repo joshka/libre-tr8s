@@ -39,6 +39,7 @@ pub mod dsp;
 pub mod empty;
 pub mod firmware;
 mod exec;
+mod skip;
 pub mod io;
 #[cfg(target_os = "macos")]
 pub mod mac;

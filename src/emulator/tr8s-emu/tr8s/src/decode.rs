@@ -20,6 +20,8 @@ pub enum Op {
     ShiftReg,
     MovImm32, Movt, MovPc, AddPc,
     // Loads and stores. I: immediate offset, R: register offset.
+    /// `LdrI` at the start of a loop that waits. Only `Bus` makes these.
+    LdrWait,
     LdrI, LdrhI, LdrbI, LdrshI, LdrsbI, StrI, StrhI, StrbI,
     LdrR, LdrhR, LdrbR, LdrshR, LdrsbR, StrR, StrhR, StrbR,
     LdrLit, LdrhLit, LdrbLit, LdrshLit, LdrsbLit,

@@ -91,6 +91,10 @@ pub struct Cpu {
     pub syst_due: u64,
 
     pub cycles: u64,
+    /// Until when nothing but this core runs, for `skip.rs`. 0 when every instruction is to run.
+    pub(crate) skip_to: u64,
+    /// How many turns `skip.rs` has left out.
+    pub skipped: u64,
     pub sleeping: bool,
     pub waiting_event: bool,
     pub event: bool,
@@ -147,6 +151,8 @@ impl Cpu {
             syst_load: 0,
             syst_due: u64::MAX,
             cycles: 0,
+            skip_to: 0,
+            skipped: 0,
             sleeping: false,
             waiting_event: false,
             event: false,

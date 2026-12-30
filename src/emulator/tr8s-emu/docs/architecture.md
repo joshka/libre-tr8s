@@ -67,6 +67,10 @@ raises interrupt 6 on the other one.
 When both cores are asleep, the clock jumps to the next timer or device event. Each device says when that is with
 `next_event`.
 
+The firmware doesn't sleep while it waits for the last lights to go out over I2C: it looks and counts, over and over.
+With the screen saver on, that is nearly all core 0 does. `skip.rs` recognises the loop by a checksum and works out
+its turns instead of doing them, up to the end of the time slice. The result is the same, which a test checks.
+
 Nothing in the machine reads the Mac's clock. The same files, controls and times give the same run every time, which
 makes `--replay` and most of the tests possible. The app is what holds the machine to real time.
 

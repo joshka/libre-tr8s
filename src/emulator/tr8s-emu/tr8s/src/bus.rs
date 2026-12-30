@@ -1,5 +1,5 @@
 //! The address space both cores share: RAM, the decoded-instruction cache, and memory-mapped I/O.
-use crate::decode::{Insn, decode, is_wide};
+use crate::decode::{Insn, Op, decode, is_wide};
 use crate::io::Io;
 
 /// RAM regions: name, base, size. Bases and sizes are multiples of 64 KiB.
@@ -80,6 +80,10 @@ impl Bus {
         if base == NONE { None } else { Some((base + (a & 0xffff)) as usize) }
     }
 
+    pub(crate) fn in_ram(&self, a: u32) -> bool {
+        self.at(a).is_some()
+    }
+
     #[inline(always)]
     pub fn fetch(&mut self, pc: u32) -> Insn {
         if let Some(o) = self.at(pc) {
@@ -87,7 +91,7 @@ impl Bus {
             let insn = if i.len != 0 { i } else { self.fill(pc, o) };
             insn
         } else {
-            Insn { op: crate::decode::Op::Undefined, len: 2, ..Insn::default() }
+            Insn { op: Op::Undefined, len: 2, ..Insn::default() }
         }
     }
 
@@ -96,7 +100,10 @@ impl Bus {
     fn fill(&mut self, pc: u32, o: usize) -> Insn {
         let hw1 = u16::from_le_bytes([self.mem[o], self.mem[o + 1]]);
         let hw2 = if is_wide(hw1) { u16::from_le_bytes([self.mem[o + 2], self.mem[o + 3]]) } else { 0 };
-        let i = decode(pc, hw1, hw2);
+        let mut i = decode(pc, hw1, hw2);
+        if i.op == Op::LdrI && i.len == 2 && crate::skip::waits(&self.mem, o) {
+            i.op = Op::LdrWait;
+        }
         self.cache[o >> 1] = i;
         self.has_code[o >> 8] = true;
         self.has_code[(o + 2) >> 8] = true;
