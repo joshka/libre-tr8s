@@ -27,7 +27,7 @@ flowchart TB
         CORE0 -->|"voice descriptors<br/>(mailbox)"| DSP
         CORE1 --> DSP
     end
-    SUB["panel sub-CPU<br/>STM32F1 class<br/>buttons · encoders"] -->|"UART events"| CORE0
+    SUB["panel sub-CPU<br/>STM32, probably L4<br/>buttons · encoders · knobs"] -->|"UART events"| CORE0
     DSP --> OUT["DAC + amp → audio out"]
 ```
 
@@ -52,13 +52,12 @@ This split is confirmed by reading CORE1's live image through a read-only extens
 the project's clean-room monitor; see [open questions](../analysis/open-questions.md).
 
 **2. A small panel/housekeeping controller (a sub-CPU).** A separate microcontroller
-of the STM32F1 class handles low-level housekeeping. Its own firmware is carried
+(an STM32, probably of the L4 family) reads the front panel. Its own firmware is carried
 *inside* the ARM update payload as a flat blob and is flashed to the sub-CPU over a
-serial (UART) link during an update. Its peripheral footprint — external-interrupt
-inputs, a timer, one UART back to the ARM, and nothing resembling an audio or
-converter block — is consistent with a **panel controller**: it scans buttons and
-encoders and reports events to the ARM. (This role is an inference from the
-peripheral mix, not a fully traced data path.) Notably, this sub-CPU firmware is
+serial (UART) link during an update. It is the **panel controller**: it scans buttons
+and encoders, reads the knobs, faders and pressure pad through its analog-to-digital
+converter, and reports them to the ARM over one UART. It has no audio block. (See
+[Sub-CPU](../analysis/internals/sub-cpu.md).) Notably, this sub-CPU firmware is
 *unchanged* across the releases that added new sound engines, which reinforces that
 it is not part of the audio path.
 
