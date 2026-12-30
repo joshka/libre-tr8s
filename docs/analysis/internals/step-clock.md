@@ -52,6 +52,17 @@ event, and when it reaches the clocks-per-step value (6 at the 16th-note scale) 
 increment the step index and wrap it to zero at the step count. [observed, step-clock] This is a
 counter clocked by timing-clock events — **not** an audio callback and **not** a task sleep loop.
 
+The clocks-per-step value follows the pattern's **Scale** setting (parameter `0x3BA`). A routine at
+`0x6005505C` looks it up in a four-entry table at `0x600B8960` and stores it in the clock object.
+[observed; not yet confirmed on a unit]
+
+| Scale (raw) | Clocks per step |
+|---|---:|
+| 8th triplet (0) | 8 |
+| 16th triplet (1) | 4 |
+| 16th (2) | 6 |
+| 32nd (3) | 3 |
+
 ## Transport broadcast and tick distribution (observed)
 
 The anchor strings `StepSeqStartEvent` / `StepSeqStopEvent` are the Start/Stop transport
