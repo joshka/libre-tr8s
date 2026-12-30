@@ -232,7 +232,8 @@ triggers for the drums routed to them when UTILITY's Mode is TRIGGER. They work 
 ## The sound DSPs
 
 Six DSPs run at 96 kHz, each with 64 KB of program at `0x41480000 + n * 0x100000`. The firmware reads the programs back
-after loading, and finds no errors with this model.
+after loading, and finds no errors with this model. A second check, of the delay memory's tables, does report errors:
+see [known issues](known-issues.md#the-firmware-reports-verifydrprog-errors-at-every-start).
 
 | Fact | Confidence |
 | --- | --- |
