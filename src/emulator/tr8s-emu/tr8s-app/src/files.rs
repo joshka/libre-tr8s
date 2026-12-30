@@ -183,13 +183,13 @@ fn choose(slot: Slot, tx: &mut Tx) {
     });
 }
 
-fn slot_row(app: &App, ui: Ui, slot: Slot) -> El {
+pub fn slot_row(app: &App, ui: Ui, slot: Slot) -> El {
     let path = app.form.get(slot);
     let file = match path {
         Some(p) => t(file_name(p), BODY, ui.accent).help(p.display().to_string()),
         None => t("None chosen", BODY, ui.faint),
     };
-    let text = col().grow(1.0).shrink().gap(3.0).child(t(slot.title(), STRONG, ui.ink)).child(t(slot.about(), SMALL, ui.dim)).child(file.shrink().truncate());
+    let text = col().grow(1.0).flex_basis(0.0).min_w(0.0).gap(4.0).child(t(slot.title(), STRONG, ui.ink)).child(para(slot.about(), SMALL, ui.dim)).child(file.shrink().truncate());
     let mut line = row().key(slot.title()).w_full().center_y().gap(8.0).px(16.0).py(12.0).child(text);
     if path.is_some() {
         line = line.child(button(ui, "Remove", false, move |s: &mut App, _| s.form.set(slot, None)).label(slot.remove()));

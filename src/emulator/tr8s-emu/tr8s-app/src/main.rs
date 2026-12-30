@@ -426,6 +426,7 @@ impl App {
         // The last run saves its memory first.
         self.run = None;
         self.form_open = false;
+        self.form = self.files.clone();
         self.remember_files();
         media.flash = self.flash.clone();
         let (keeper, news) = self.keeper(&media, kept);
@@ -562,11 +563,6 @@ impl App {
         }
     }
 
-    fn toggle_usb_sound(&mut self) {
-        self.sound = true;
-        self.send_sound_to_usb(!self.usb_sound);
-    }
-
     fn send_sound_to_usb(&mut self, on: bool) {
         self.usb_sound = on;
         if self.usb_sound && !self.usb {
@@ -622,8 +618,8 @@ impl App {
 
     /// Lets other Mac programs play to the TR-8S, or stops that. Like `listen`, only this makes macOS ask
     /// for the microphone.
-    fn toggle_from_mac(&mut self) {
-        if self.from_mac.is_some() {
+    fn set_from_mac(&mut self, on: bool) {
+        if !on {
             return self.stop_from_mac();
         }
         let (tx, rx) = channel();
@@ -658,17 +654,6 @@ impl App {
         true
     }
 
-    /// Whether the machine that runs has them, which Settings may have changed for the next one.
-    fn stand_ins_now(&self) -> bool {
-        self.run.as_ref().map_or(self.stand_ins, |r| r.media.stand_ins)
-    }
-
-    /// Takes a restart, as the firmware lists its recordings only as it starts.
-    fn toggle_stand_ins(&mut self) {
-        self.set_stand_ins(!self.stand_ins_now());
-        self.restart();
-    }
-
     fn toggle_recording(&mut self) {
         let on = self.frame.recording.is_none();
         self.player = None;
@@ -701,12 +686,7 @@ impl App {
             paused: self.frame.paused,
             inspecting: self.inspecting,
             sound: self.sound,
-            stand_ins: self.stand_ins_now(),
             usb: self.usb,
-            usb_sound: self.usb_sound,
-            also: self.also,
-            from_mac: self.from_mac.is_some(),
-            opening_from_mac: self.opening_from_mac.is_some(),
             plugged: self.plug.is_some(),
             opening: self.opening.is_some(),
             recording: self.frame.recording.is_some(),
@@ -1000,12 +980,7 @@ struct Menu {
     paused: bool,
     inspecting: bool,
     sound: bool,
-    stand_ins: bool,
     usb: bool,
-    usb_sound: bool,
-    also: bool,
-    from_mac: bool,
-    opening_from_mac: bool,
     plugged: bool,
     opening: bool,
     recording: bool,
@@ -1068,41 +1043,29 @@ fn menus(state: Menu) -> Vec<MenuItem<App>> {
             .key_equivalent(key("cmd+p")),
         MenuItem::new("Restart", |s: &mut App, _| s.restart()).id("restart").menu("Device").enabled(running).key_equivalent(key("cmd+r")),
         MenuItem::new("Restart With Original Memory", |s: &mut App, _| s.restart_original()).id("original").menu("Device").enabled(running && state.kept),
+        MenuItem::separator().id("device-1").menu("Device"),
         MenuItem::new(if state.sound { "Turn Sound Off" } else { "Turn Sound On" }, |s: &mut App, _| s.toggle_sound())
             .id("sound")
             .menu("Device")
             .enabled(running)
             .key_equivalent(key("cmd+shift+m")),
-        MenuItem::new(if state.stand_ins { "Restart Without Stand-in Samples" } else { "Restart With Stand-in Samples" }, |s: &mut App, _| s.toggle_stand_ins())
-            .id("stand-ins")
-            .menu("Device")
-            .enabled(running),
         MenuItem::new(if state.usb { "Disconnect USB" } else { "Connect USB" }, |s: &mut App, _| s.toggle_usb())
             .id("usb")
             .menu("Device")
             .enabled(running)
             .key_equivalent(key("cmd+u")),
-        MenuItem::new(if state.usb_sound { "Play Sound on This Mac" } else { "Send Sound to USB Audio Device" }, |s: &mut App, _| s.toggle_usb_sound())
-            .id("usb-sound")
-            .menu("Device")
-            .enabled(running),
-        MenuItem::new(if state.also { "Stop Playing on This Mac Too" } else { "Also Play on This Mac" }, |s: &mut App, _| s.toggle_also())
-            .id("also")
-            .menu("Device")
-            .enabled(running && state.sound && state.usb_sound),
-        MenuItem::new(if state.from_mac { "Stop Taking Sound From Music Programs" } else { "Take Sound From Music Programs" }, |s: &mut App, _| s.toggle_from_mac())
-            .id("from-mac")
-            .menu("Device")
-            .enabled(running && !state.opening_from_mac),
+        MenuItem::separator().id("device-2").menu("Device"),
         MenuItem::new("Play WAV File Into EXT IN…", |_: &mut App, tx| ext_in_dialog(tx)).id("ext-in-file").menu("Device").enabled(running),
         MenuItem::new("Use Mac Sound Input for EXT IN", |s: &mut App, _| s.listen()).id("ext-in-live").menu("Device").enabled(running && !state.opening),
         MenuItem::new("Unplug EXT IN", |s: &mut App, _| s.plug(None)).id("ext-in-out").menu("Device").enabled(state.plugged),
+        MenuItem::separator().id("device-3").menu("Device"),
         MenuItem::new("Insert SD Card Image…", |_: &mut App, tx| card_dialog(tx)).id("insert-card").menu("Device").enabled(!state.card),
         MenuItem::new("Insert Blank SD Card", |s: &mut App, _| s.insert_card(&format!("blank:{BLANK_CARD}"))).id("blank-card").menu("Device").enabled(!state.card),
         MenuItem::new(if state.unsaved { "Eject SD Card Without Saving" } else { "Eject SD Card" }, |s: &mut App, _| s.eject_card())
             .id("eject-card")
             .menu("Device")
             .enabled(state.card && !state.saving),
+        MenuItem::separator().id("device-4").menu("Device"),
         MenuItem::new(if state.recording { "Stop Recording" } else { "Record Sound" }, |s: &mut App, _| s.toggle_recording())
             .id("record")
             .menu("Device")
@@ -1328,6 +1291,15 @@ const SCENES: &[Scene] = &[
     }),
     // With `--window settings`.
     ("settings", |s| rune::scene_window(s.settings_window())),
+    ("settings-files", |s| {
+        s.settings.tab = settings::Tab::Files;
+        rune::scene_window(s.settings_window());
+        s.form.samples = Some("sample-flash.bin".into());
+    }),
+    ("settings-sound", |s| {
+        s.settings.tab = settings::Tab::Sound;
+        rune::scene_window(s.settings_window());
+    }),
     ("start", |s| {
         s.run = None;
         s.form = Default::default();
@@ -1992,11 +1964,11 @@ pub mod tests {
     #[test]
     fn sound_leaves_usb_when_the_cable_is_pulled() {
         let mut app = App::new();
-        app.toggle_usb_sound();
+        app.send_sound_to_usb(true);
         assert!(app.usb && app.output() == Some(To::Usb));
         app.toggle_usb();
         assert_eq!(app.output(), Some(To::Speakers));
-        app.toggle_usb_sound();
+        app.send_sound_to_usb(true);
         app.toggle_sound();
         assert!(app.output().is_none() && app.usb_sound);
     }
@@ -2010,17 +1982,17 @@ pub mod tests {
             app
         };
         assert!(!app().remembers(USB_SOUND));
-        app().toggle_usb_sound();
+        app().send_sound_to_usb(true);
         let mut second = app();
         assert!(second.remembers(USB_SOUND));
         // Muting is something else.
         (second.usb, second.usb_sound) = (true, true);
         second.toggle_sound();
         assert!(second.remembers(USB_SOUND));
-        second.toggle_usb_sound();
+        second.send_sound_to_usb(false);
         assert!(!second.remembers(USB_SOUND));
         // Pulling the cable turns it off too.
-        second.toggle_usb_sound();
+        second.send_sound_to_usb(true);
         second.toggle_usb();
         assert!(!second.remembers(USB_SOUND));
         std::fs::remove_dir_all(&dir).unwrap();
@@ -2161,17 +2133,17 @@ pub mod tests {
         let ready = |app: &mut App, what| {
             let (tx, rx) = channel();
             app.opening_from_mac = Some(rx);
-            assert!(!app.check_from_mac() && app.menu_state().opening_from_mac);
+            assert!(!app.check_from_mac() && app.opening_from_mac.is_some());
             tx.send(what).unwrap();
-            assert!(app.check_from_mac() && !app.menu_state().opening_from_mac);
+            assert!(app.check_from_mac() && !app.opening_from_mac.is_some());
         };
         ready(&mut app, Ok(FromMac::synthetic().0));
-        assert!(app.usb && app.menu_state().from_mac);
+        assert!(app.usb && app.from_mac.is_some());
         app.toggle_usb();
-        assert!(!app.usb && !app.menu_state().from_mac);
+        assert!(!app.usb && !app.from_mac.is_some());
         // Refused: the cable stays as it was.
         ready(&mut app, Err("no".into()));
-        assert!(!app.usb && !app.menu_state().from_mac && app.message.as_ref().unwrap().0.contains("no"));
+        assert!(!app.usb && !app.from_mac.is_some() && app.message.as_ref().unwrap().0.contains("no"));
     }
 
     /// macOS slows a real-time thread to a crawl if it works too long without a pause.
