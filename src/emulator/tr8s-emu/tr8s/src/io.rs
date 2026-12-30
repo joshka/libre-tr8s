@@ -12,4 +12,5 @@ pub mod sd;
 pub mod serial;
 pub mod tempo;
 pub mod timer;
+pub mod triggers;
 pub mod usb;

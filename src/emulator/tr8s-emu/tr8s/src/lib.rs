@@ -6,3 +6,4 @@ pub mod decode;
 pub mod dsp;
 pub mod io;
 pub mod front;
+pub mod stand_ins;
