@@ -22,9 +22,8 @@ const TABS: [(Tab, &str); 4] = [(Tab::Run, "Run"), (Tab::Midi, "MIDI"), (Tab::Co
 /// Where each part of the machine comes from. Kept in step with the README.
 const PARTS: &[(&str, &[&str])] = &[
     ("Run by the firmware", &["Both Cortex-M4 cores", "Screens, lights and menus", "Kits, patterns and sequencer", "MIDI messages, in and out, over USB too", "Messages between the cores"]),
-    ("Modelled hardware", &["LCD and light controllers", "Serial, DMA, timers, CRC", "USB, with a simulated computer", "Boot flash and sample flash", "SD card slot and card", "DSP envelopes and events", "Panel processor", "Pulses on the trigger outputs", "The six sound DSPs", "DSPM, a seventh DSP the firmware leaves idle", "Delay memory for the reverb and delay", "The player for recordings, as far as your sample dump goes"]),
+    ("Modelled hardware", &["LCD and light controllers", "Serial, DMA, timers, CRC", "USB, with a simulated computer that plays and records sound", "Boot flash and sample flash", "SD card slot and card", "DSP envelopes and events", "Panel processor", "Pulses on the trigger outputs", "The six sound DSPs", "DSPM, a seventh DSP the firmware leaves idle", "Delay memory for the reverb and delay", "The player for recordings, as far as your sample dump goes"]),
     ("Made up", &["Stand-ins for recordings your sample dump lacks, not Roland's sounds"]),
-    ("Missing", &["USB audio from the Mac to the TR-8S"]),
 ];
 
 pub fn view(app: &App, frame: &Frame, details: &Details, ui: Ui, height: f32) -> El {
@@ -63,6 +62,10 @@ pub fn view(app: &App, frame: &Frame, details: &Details, ui: Ui, height: f32) ->
         .child(col().key(format!("inspector-body-{}", app.tab as u8)).w_full().grow(1.0).flex_basis(0.0).min_h(0.0).px(14.0).pb(14.0).gap(18.0).scroll(rune::ScrollSpec::default()).child(body))
 }
 
+fn level(peak: f32) -> String {
+    if peak < 0.001 { "Silent".into() } else { format!("{:.0} dB", 20.0 * peak.log10()) }
+}
+
 fn run(app: &App, frame: &Frame, details: &Details, ui: Ui) -> El {
     let Some(run) = &app.run else { return el() };
     let media = &run.media;
@@ -83,7 +86,8 @@ fn run(app: &App, frame: &Frame, details: &Details, ui: Ui) -> El {
         .child(field(ui, "Gaps in the sound", details.sound.map_or("None".into(), |s| s.1.to_string())))
         .children(details.beside.iter().map(|b| field(ui, "This Mac, beside USB", b.clone())))
         .child(field(ui, "EXT IN", app.plug.as_ref().map_or("Nothing plugged in".into(), |p| p.about())))
-        .child(field(ui, "EXT IN level", if details.ext_in < 0.001 { "Silent".into() } else { format!("{:.0} dB", 20.0 * details.ext_in.log10()) }))
+        .child(field(ui, "EXT IN level", level(details.ext_in)))
+        .children(details.from_mac.map(|peak| field(ui, "From Mac programs, over USB", level(peak))))
         .child(field(ui, "Recordings started", details.recordings[0].to_string()))
         .child(field(ui, "Played as stand-ins", details.recordings[1].to_string()))
         .child(field(ui, "Silent, not in the dump", details.recordings[2].to_string()))

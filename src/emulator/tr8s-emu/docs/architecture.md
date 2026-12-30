@@ -30,7 +30,7 @@ something, see [Debugging and extending](developing.md).
 | --- | --- |
 | `tr8s` | The library `tr8s_emu`, with the machine and no window or audio device, and the `tr8s` command |
 | `tr8s-app` | The Mac app. It runs one `Machine` on its own thread |
-| `usb-device` | A sound device for the Mac, in C. The app sends it the 14 USB audio channels, for other programs to record |
+| `usb-device` | A sound device for the Mac, in C. The app sends it the 14 USB audio channels, for other programs to record, and takes the 8 they play |
 
 ## Starting
 
@@ -153,7 +153,7 @@ DSPM, a seventh DSP, is loaded and checked but not run, because v3.00 gives it n
 | `live.rs`, `sound.rs` | Live sound, and playing back a recording |
 | `keeper.rs` | Keeps what the firmware saves, for the next run |
 | `midi.rs`, `input.rs` | The MIDI IN port, and the Mac's sound input for EXT IN |
-| `usb_device.rs` | Passes USB audio to the sound device in `usb-device` |
+| `usb_device.rs` | Passes USB audio to the sound device in `usb-device` and from it |
 | `log.rs` | The log that `--replay` reads |
 
 The USB MIDI ports are in the library, in `mac.rs`, because `tr8s usb` uses them too.

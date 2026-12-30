@@ -2,6 +2,7 @@
 use crate::input::Plug;
 use crate::keeper::Keeper;
 use crate::live::{Live, To};
+use crate::usb_device::FromMac;
 use crate::log::Log;
 use crate::midi::{self, Port, Timing};
 use std::collections::VecDeque;
@@ -37,6 +38,8 @@ pub enum Command {
     Quit,
     /// Plug a simulated computer into the USB socket, or pull it out.
     Usb(bool),
+    /// Have the simulated computer play this to the TR-8S, or nothing.
+    FromMac(Option<FromMac>),
     /// Make sound and send it there, or stop the DSPs and save their work.
     Sound(Option<To>),
     /// Whether to play the mix on this Mac too while sound goes to USB.
@@ -158,6 +161,8 @@ pub struct Details {
     pub usb_events: u64,
     /// The loudest in EXT IN lately, 1 being full scale.
     pub ext_in: f32,
+    /// The same for what other Mac programs play to it over USB, while that is on.
+    pub from_mac: Option<f32>,
     /// The ports that join it to other Mac programs, or why there are none, and the bytes they sent.
     pub usb_ports: Vec<String>,
     pub usb_received: u64,
@@ -194,6 +199,8 @@ pub struct Runner {
     usb_events: u64,
     /// Sound from the Mac on its way to EXT IN.
     listening: Option<crate::input::Listening>,
+    /// What other Mac programs play, on its way to USB.
+    from_mac: Option<FromMac>,
     /// What joins USB to other Mac programs, or why nothing does.
     usb_ports: Result<UsbPorts, String>,
     /// The cable and bytes of MIDI on its way in.
@@ -289,7 +296,7 @@ impl Runner {
         }
         m.set_stand_ins(media.stand_ins.then_some(&media.image[..]));
         Runner {
-            m, paused: false, speed: 0.0, releases: vec![], pressed: vec![], midi: MidiLog::default(), midi_in: Timing::default(), midi_port: "none".into(), midi_received: 0, began: Instant::now(), triggers: Default::default(), usb_events: 0, listening: None, usb_ports: Err("off".into()), usb_in: Timing::default(), usb_received: 0, log: None, sound_log: Default::default(), tail: Default::default(), keeper: None, news: None, dump: None, live: None, to: To::default(), mix_alone: 0, also: false, silent: None, recording: None, take: None
+            m, paused: false, speed: 0.0, releases: vec![], pressed: vec![], midi: MidiLog::default(), midi_in: Timing::default(), midi_port: "none".into(), midi_received: 0, began: Instant::now(), triggers: Default::default(), usb_events: 0, listening: None, from_mac: None, usb_ports: Err("off".into()), usb_in: Timing::default(), usb_received: 0, log: None, sound_log: Default::default(), tail: Default::default(), keeper: None, news: None, dump: None, live: None, to: To::default(), mix_alone: 0, also: false, silent: None, recording: None, take: None
         }
     }
 
@@ -386,6 +393,12 @@ impl Runner {
                 self.usb_stream();
                 self.note(|| format!("usb:{}", if on { "in" } else { "out" }));
             }
+            Command::FromMac(from) => {
+                self.note(|| format!("usb-from-mac:{}", if from.is_some() { "on" } else { "off" }));
+                self.from_mac = from;
+                self.m.bus.io.dsp.audio.usb.arriving.unplug();
+                self.usb_stream();
+            }
             Command::Sound(Some(to)) => {
                 self.to = to;
                 self.usb_stream();
@@ -409,10 +422,10 @@ impl Runner {
         }
     }
 
-    /// Has the simulated computer listen to the TR-8S only while someone may be listening to it.
+    /// Has the simulated computer use USB audio only while other programs may be listening or playing.
     fn usb_stream(&mut self) {
         let on = self.to == To::Usb;
-        self.m.usb_audio(if on { TO_COMPUTER } else { 0 });
+        self.m.usb_audio(if on || self.from_mac.is_some() { TO_COMPUTER } else { 0 });
         let usb = &mut self.m.bus.io.dsp.audio.usb;
         usb.record = on;
         usb.received.clear();
@@ -479,6 +492,9 @@ impl Runner {
         }
         if let Some(listening) = &mut self.listening {
             self.m.bus.io.dsp.audio.ext_in.arrive(listening.take());
+        }
+        if let Some(from) = &self.from_mac {
+            self.m.bus.io.dsp.audio.usb.arriving.arrive(from.take());
         }
         self.usb_receive(now);
         let m = &mut self.m;
@@ -630,6 +646,7 @@ impl Runner {
             usb: self.usb(),
             usb_events: self.usb_events,
             ext_in: m.bus.io.dsp.audio.ext_in.peak,
+            from_mac: self.from_mac.as_ref().map(|_| m.bus.io.dsp.audio.usb.arriving.peak),
             usb_ports: self.usb_port_names(),
             usb_received: self.usb_received,
             console: m.core1_console(),

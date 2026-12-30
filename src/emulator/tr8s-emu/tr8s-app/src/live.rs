@@ -30,8 +30,8 @@ const LOST: u64 = 1000 * MS;
 const STARTING: u64 = 5000 * MS;
 const ROOM: u64 = 16384;
 
-/// Samples on their way from the engine's thread to the audio device's, without locks.
-struct Ring {
+/// Samples on their way from the engine's thread to the audio device's, or back, without locks.
+pub struct Ring {
     channels: usize,
     samples: Vec<AtomicU32>,
     /// Counts of samples ever put in and taken out. Time doesn't wait: what the device had to do
@@ -45,7 +45,7 @@ struct Ring {
 }
 
 impl Ring {
-    fn new(channels: usize) -> Ring {
+    pub fn new(channels: usize) -> Ring {
         Ring { channels, samples: (0..ROOM as usize * channels).map(|_| Default::default()).collect(), made: 0.into(), played: 0.into(), missed: 0.into(), resting: false.into() }
     }
 
@@ -58,7 +58,7 @@ impl Ring {
         self.made.load(Acquire) as i64 - self.played.load(Acquire) as i64
     }
 
-    fn put<const N: usize>(&self, sound: &[[f32; N]]) {
+    pub fn put<const N: usize>(&self, sound: &[[f32; N]]) {
         let made = self.made.load(Relaxed);
         let room = (ROOM as i64 - self.ready().max(0)) as usize;
         let sound = &sound[..sound.len().min(room)];
@@ -68,6 +68,14 @@ impl Ring {
             }
         }
         self.made.store(made + sound.len() as u64, Release);
+    }
+
+    /// All that is ready, for sound that comes from a device and not from the engine.
+    pub fn take<const N: usize>(&self) -> Vec<[f32; N]> {
+        let (played, made) = (self.played.load(Relaxed), self.made.load(Acquire));
+        let sound = (played..made).map(|i| std::array::from_fn(|c| f32::from_bits(self.at(i)[c].load(Relaxed)))).collect();
+        self.played.store(made, Release);
+        sound
     }
 }
 
@@ -151,7 +159,8 @@ enum Output {
 
 enum Filler {
     Mix(Stretch<2>),
-    Usb(Box<Stretch<TO_COMPUTER>>, Vec<[f32; TO_COMPUTER]>),
+    /// For the channels, and for MIX OUT. Only the jacks have what a computer plays to the TR-8S.
+    Usb(Box<Stretch<TO_COMPUTER>>, Vec<[f32; TO_COMPUTER]>, Stretch<2>),
 }
 
 /// Opens the loudspeakers, and a ring that they play from.
@@ -216,7 +225,7 @@ impl Live {
         let ring = Arc::new(Ring::new(TO_COMPUTER));
         let mut playing = Playing::new(ring.clone(), true);
         let output = open(Box::new(move |out| playing.render(out)))?;
-        Ok(Self::new(ring, output, Filler::Usb(Default::default(), vec![])))
+        Ok(Self::new(ring, output, Filler::Usb(Default::default(), vec![], Stretch::default())))
     }
 
     fn speakers() -> Result<Live, String> {
@@ -283,7 +292,7 @@ impl Live {
                 fade(&mut self.sound, gains);
                 self.ring.put(&self.sound);
             }
-            Filler::Usb(stretch, sound) => {
+            Filler::Usb(stretch, sound, mix) => {
                 sound.clear();
                 if usb.len() == made.len() {
                     stretch.fill(usb, due, sound);
@@ -293,7 +302,8 @@ impl Live {
                 }
                 fade(sound, gains);
                 self.ring.put(sound);
-                self.sound.extend(sound.iter().map(|s| [s[0], s[1]]));
+                mix.fill(made, due, &mut self.sound);
+                fade(&mut self.sound, gains);
                 if let Some(beside) = &mut self.beside {
                     beside.put(&self.sound);
                 }
@@ -436,6 +446,23 @@ mod tests {
         };
         let alone = sent(false);
         assert!(alone.iter().any(|&v| v != 0) && alone == sent(true));
+    }
+
+    #[test]
+    fn sound_from_a_device_is_taken_once_and_the_ring_never_overflows() {
+        let ring = Ring::new(8);
+        let piece = |from: u64, n: u64| (from..from + n).map(|i| std::array::from_fn(|c| (i * 8 + c as u64) as f32)).collect::<Vec<[f32; 8]>>();
+        assert!(ring.take::<8>().is_empty());
+        // Round the end of the ring a few times.
+        for from in (0..50_000).step_by(500) {
+            ring.put(&piece(from, 500));
+            assert_eq!(ring.take::<8>(), piece(from, 500));
+        }
+        // With nobody taking it, the oldest stays.
+        ring.put(&piece(0, 10_000));
+        ring.put(&piece(10_000, 10_000));
+        assert_eq!(ring.take::<8>(), piece(0, ROOM));
+        assert!(ring.take::<8>().is_empty());
     }
 
     #[test]

@@ -27,7 +27,7 @@
 	<key>NSHighResolutionCapable</key>
 	<true/>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Plays the Mac's sound input into the emulated EXT IN when you choose that in the Device menu.</string>
+	<string>Lets the emulated TR-8S hear other programs that play to it over USB, or the Mac's sound input in EXT IN. It listens only while you have one of them on in the Device menu.</string>
 	<key>CFBundleDocumentTypes</key>
 	<array>
 		<dict>

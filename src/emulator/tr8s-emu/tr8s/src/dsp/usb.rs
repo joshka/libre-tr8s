@@ -2,6 +2,7 @@
 //! loads 8 from it, always in the same order. The bridge at 0x40080000 carries them to and from the
 //! computer without the ARM cores. See docs/hardware.md.
 
+use super::ext_in::ExtIn;
 use std::cell::Cell;
 use std::collections::VecDeque;
 
@@ -53,16 +54,19 @@ pub struct Stream {
     pub record: bool,
     /// A frame for each sample. With 2 channels the others stay 0.
     pub received: Vec<[f32; TO_COMPUTER]>,
-    /// What the computer plays, a frame for each sample. With 2 channels only the first two arrive.
+    /// What the computer plays, a frame for each sample run. With 2 channels only the first two arrive.
     pub play: VecDeque<[f32; FROM_COMPUTER]>,
+    /// The same as it comes in while the machine runs, for when `play` is empty. It keeps up with machine
+    /// time when only part of the samples are run.
+    pub arriving: ExtIn<FROM_COMPUTER>,
 }
 
 impl Stream {
-    /// Before the last DSP runs a sample.
-    pub fn before(&mut self, port: &mut Port) {
+    /// Before the last DSP runs a sample, which is this one of machine time.
+    pub fn before(&mut self, now: u64, port: &mut Port) {
         *port = Port::default();
         if self.from_computer > 0 {
-            let frame = self.play.pop_front().unwrap_or_default();
+            let frame = self.play.pop_front().unwrap_or_else(|| self.arriving.next(now));
             let n = self.from_computer.min(FROM_COMPUTER);
             port.given[..n].copy_from_slice(&frame[..n]);
         }
@@ -88,7 +92,7 @@ mod tests {
         let mut stream = Stream { to_computer: 2, from_computer: 2, record: true, ..Default::default() };
         stream.play.push_back([1.0; FROM_COMPUTER]);
         let mut port = Port::default();
-        stream.before(&mut port);
+        stream.before(0, &mut port);
         assert_eq!(std::array::from_fn::<f64, 10, _>(|_| port.load())[..4], [1.0, 1.0, 0.0, 0.0]);
         // One more than there is room for is dropped.
         (1..=15).for_each(|v| port.store(v as f64));
@@ -96,7 +100,7 @@ mod tests {
         assert_eq!(stream.received[0][..4], [1.0, 2.0, 0.0, 0.0]);
         // Nothing is left to play, and the next sample starts from the first word again.
         stream.to_computer = 14;
-        stream.before(&mut port);
+        stream.before(0, &mut port);
         assert_eq!(port.load(), 0.0);
         port.store(7.0);
         stream.after(&port);
@@ -104,5 +108,25 @@ mod tests {
         stream.to_computer = 0;
         stream.after(&port);
         assert_eq!(stream.received.len(), 2);
+    }
+
+    #[test]
+    fn arriving_sound_stays_in_tune_when_half_the_samples_are_run() {
+        let mut stream = Stream { from_computer: 8, ..Default::default() };
+        let mut port = Port::default();
+        let mut got = vec![];
+        for ms in 0..1000u32 {
+            stream.arriving.arrive((0..96).map(|i| std::array::from_fn(|c| (ms * 96 + i) as f32 + 1.0 + c as f32 / 16.0)));
+            for i in 0..48 {
+                stream.before((ms * 96 + 2 * i) as u64, &mut port);
+                let frame: [f64; 8] = std::array::from_fn(|_| port.load());
+                assert!(frame[0] == 0.0 || (1..8).all(|c| (frame[c] - frame[0] - c as f64 / 16.0).abs() < 0.05), "{frame:?}");
+                got.push(frame[0]);
+            }
+        }
+        let steps = got.windows(2).filter(|w| w[1] - w[0] == 1.0).count();
+        assert!(steps > 40_000, "{steps}");
+        // Up to 20 ms are kept ready and up to 20 more pile up before it jumps.
+        assert!(got.last().unwrap() + 45.0 * 96.0 > 96_000.0, "{:?}", got.last());
     }
 }
