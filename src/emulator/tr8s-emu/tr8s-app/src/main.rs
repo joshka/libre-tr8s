@@ -1653,6 +1653,30 @@ pub mod tests {
         assert_eq!(app.message.unwrap().0, "Couldn't show the file dialog: no window");
     }
 
+    #[test]
+    fn the_panel_moves_as_one_when_the_inspector_opens_and_closes() {
+        let Some(image) = image() else { return };
+        let mut app = App::new();
+        app.sound = false;
+        app.open(&[image]);
+        still(&mut app, &[], 100);
+        // Wide enough for both, so the window keeps its size.
+        let mut rt = window(app, 703.0).headless_runtime((1500.0, 850.0), rune::Env::new(true, 1.0));
+        rt.frame(0.0);
+        let places = |rt: &rune::Runtime<App>| rt.elements().into_iter().filter(|e| e.path.contains("panel/")).map(|e| (e.path, e.rect)).collect::<Vec<_>>();
+        for _ in 0..2 {
+            let before = places(&rt);
+            rt.click("Inspector");
+            rt.frame(1.0 / 60.0);
+            let first = places(&rt);
+            for _ in 0..90 {
+                rt.frame(1.0 / 60.0);
+            }
+            assert!(before.len() > 50 && first != before);
+            assert_eq!(first, places(&rt), "something was still on its way");
+        }
+    }
+
     /// As usbdiag's own host tool does it, through the ports other programs see.
     #[test]
     fn usbdiag_opens_from_its_update_and_answers_other_programs() {

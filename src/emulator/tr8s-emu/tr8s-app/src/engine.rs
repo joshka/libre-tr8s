@@ -13,6 +13,7 @@ use tr8s_emu::{card, front};
 use tr8s_emu::dsp::usb::TO_COMPUTER;
 use tr8s_emu::bus::RAM;
 use tr8s_emu::mac::UsbPorts;
+use tr8s_emu::io::lcd::Lcd;
 use tr8s_emu::io::triggers::{JACKS, Pulse};
 use tr8s_emu::machine::{Machine, V300_SHA256, flash_for};
 use tr8s_emu::memory::Memory;
@@ -196,8 +197,56 @@ pub struct Details {
     pub beside: Option<String>,
 }
 
+/// Milliseconds without news for the LCD after which the firmware is done writing. It pauses for up to 2 in
+/// the middle, and for 24 or more between one time and the next.
+const QUIET: u32 = 5;
+/// Milliseconds after which the LCD is shown even if the firmware is still writing.
+const LONGEST_WRITE: u32 = 50;
+
+/// The LCD as the firmware last left it. While playing, the firmware rewrites the whole screen many times a
+/// second, and the cursor goes along with what it writes. That is too fast for a real LCD to show.
+struct Screen {
+    lcd: [[u8; 16]; 2],
+    glyphs: [u8; 64],
+    on: bool,
+    cursor: Option<(usize, usize)>,
+    /// Bytes the LCD has had, how long ago the last came, and how long ago the first that isn't shown yet.
+    sent: u64,
+    quiet: u32,
+    behind: u32,
+}
+
+impl Screen {
+    fn new(lcd: &Lcd) -> Self {
+        Screen {
+            lcd: [lcd.row(0), lcd.row(1)],
+            glyphs: lcd.cgram,
+            on: lcd.on,
+            cursor: lcd.cursor_at(),
+            sent: lcd.commands + lcd.writes,
+            quiet: 0,
+            behind: 0,
+        }
+    }
+
+    /// Call every millisecond.
+    fn step(&mut self, lcd: &Lcd, stopped: bool) {
+        let sent = lcd.commands + lcd.writes;
+        if sent == self.sent && self.behind == 0 {
+            return;
+        }
+        self.quiet = if sent == self.sent { self.quiet + 1 } else { 0 };
+        self.sent = sent;
+        self.behind += 1;
+        if self.quiet >= QUIET || self.behind >= LONGEST_WRITE || stopped {
+            *self = Screen::new(lcd);
+        }
+    }
+}
+
 pub struct Runner {
     pub m: Machine,
+    screen: Screen,
     paused: bool,
     speed: f32,
     releases: Vec<(u64, u8)>,
@@ -308,7 +357,7 @@ impl Runner {
         }
         m.set_stand_ins(media.stand_ins.then_some(&media.image[..]));
         Runner {
-            m, paused: false, speed: 0.0, releases: vec![], pressed: vec![], midi: MidiLog::default(), midi_in: Timing::default(), midi_port: "none".into(), midi_received: 0, began: Instant::now(), triggers: Default::default(), usb_events: 0, listening: None, from_mac: None, usb_ports: Err("off".into()), usb_in: Timing::default(), usb_received: 0, log: None, sound_log: Default::default(), tail: Default::default(), keeper: None, news: None, dump: None, live: None, to: To::default(), mix_alone: 0, also: false, silent: None, recording: None, take: None
+            screen: Screen::new(&m.bus.io.lcd), m, paused: false, speed: 0.0, releases: vec![], pressed: vec![], midi: MidiLog::default(), midi_in: Timing::default(), midi_port: "none".into(), midi_received: 0, began: Instant::now(), triggers: Default::default(), usb_events: 0, listening: None, from_mac: None, usb_ports: Err("off".into()), usb_in: Timing::default(), usb_received: 0, log: None, sound_log: Default::default(), tail: Default::default(), keeper: None, news: None, dump: None, live: None, to: To::default(), mix_alone: 0, also: false, silent: None, recording: None, take: None
         }
     }
 
@@ -540,6 +589,7 @@ impl Runner {
         self.usb_receive(now);
         let m = &mut self.m;
         m.run_ms(1);
+        self.screen.step(&m.bus.io.lcd, m.stopped().is_some());
         for (at, b) in m.take_midi() {
             self.midi.push(at, b);
         }
@@ -620,10 +670,10 @@ impl Runner {
         let io = &self.m.bus.io;
         Frame {
             ms: self.ms(),
-            lcd: [io.lcd.row(0), io.lcd.row(1)],
-            glyphs: io.lcd.cgram,
-            lcd_on: io.lcd.on,
-            cursor: io.lcd.cursor_at(),
+            lcd: self.screen.lcd,
+            glyphs: self.screen.glyphs,
+            lcd_on: self.screen.on,
+            cursor: self.screen.cursor,
             digits: io.panel.display(self.m.now),
             leds: std::array::from_fn(|n| self.m.led(n as u8)),
             paused: self.paused,
@@ -935,5 +985,47 @@ fn run(mut r: Runner, commands: Receiver<Command>, shared: Arc<Mutex<Shared>>, w
                 _ => 2_000,
             }));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::BTreeSet;
+
+    /// These screens have one place for the cursor, which the firmware moves while it writes.
+    #[test]
+    fn the_cursor_stays_put_while_a_pattern_plays() {
+        let read = |n| crate::tests::local(n).map(|p| Arc::new(std::fs::read(p).unwrap()));
+        let (Some(image), Some(flash)) = (read("firmware.bin"), read("boot-flash.bin")) else { return };
+        let mut media = Media::firmware(image.to_vec()).unwrap();
+        media.flash = Some(flash);
+        let tap = |r: &mut Runner, id| {
+            for down in [true, false] {
+                r.apply(Command::Button(id, down));
+                r.run_until(r.ms() + 60);
+            }
+        };
+        let screens = [front::PTN_SELECT, front::KIT, front::INST, front::SAMPLE];
+        std::thread::scope(|s| {
+            for screen in screens {
+                let (media, tap) = (&media, &tap);
+                s.spawn(move || {
+                    let mut r = Runner::new(media);
+                    r.run_until(4000);
+                    tap(&mut r, front::START);
+                    tap(&mut r, screen);
+                    r.run_until(r.ms() + 500);
+                    let (mut raw, mut shown) = (BTreeSet::new(), BTreeSet::new());
+                    for _ in 0..3000 {
+                        r.step();
+                        raw.extend(r.m.bus.io.lcd.cursor_at());
+                        shown.extend(r.frame().cursor);
+                    }
+                    assert!(raw.len() > 1, "{screen:x?} no longer shows what this is about: {raw:?}");
+                    assert_eq!(shown.len(), 1, "{screen:x?} {}: {shown:?}", r.frame().text());
+                });
+            }
+        });
     }
 }

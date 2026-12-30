@@ -73,6 +73,8 @@ pub fn view(app: &App, frame: &Frame, _: Ui, width: f32, height: f32) -> El {
     let ui = Ui::new(true);
     let b = Board::new(width, height);
     el().key("panel")
+        // What is printed is drawn for the new size at once, so everything else has to move with it.
+        .instant_changes()
         .w(width)
         .h(height)
         .fill(c("#121315"))
