@@ -130,6 +130,7 @@ The bridge at `0x40080000` carries them, and the ARM cores only set it up. Model
 | Fact | Confidence | Test |
 | --- | --- | --- |
 | The words to the computer | confirmed | `each_drum_has_its_own_usb_channel`, `an_assign_out_set_to_trigger_pulses_with_its_drum` |
+| DSP5 is told where to take words 3 to 14 from at `0x411282E8`: at ASGN the first is 181, at INDIV 124. WRITE, System keeps the choice when switched off | confirmed in the emulator | `separate_usb_channels_stay_after_write_and_switching_off` |
 | The words from the computer, and that none of them go back to it | confirmed in the emulator | `what_the_computer_plays_comes_out_of_the_jacks` |
 | Samples cross the cable as 32-bit floats at 96 kHz, unconverted | confirmed | |
 | Endpoint 13 brings audio in and 14 takes it out, up to 14 frames a microframe where 12 are due | confirmed | |

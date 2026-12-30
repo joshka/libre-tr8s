@@ -171,6 +171,12 @@ impl Machine {
         self.bus.io.touch();
     }
 
+    /// Whether `USB Audio` in UTILITY is ASGN, so that the drums have no USB channels of their own.
+    pub fn usb_audio_is_assign(&mut self) -> bool {
+        use crate::dsp::usb::{ASSIGN_OUT_1, THIRD};
+        (f32::from_bits(self.bus.io.dsp.read(THIRD)) * 16384.0) as u32 == ASSIGN_OUT_1
+    }
+
     /// Have the computer ask for USB audio with this many channels to it, 14 or 2, or stop with 0. The
     /// other way it uses 8 or 2. It waits until the device is found. `dsp.audio.usb` has the samples,
     /// made only while `dsp.audio.on`.

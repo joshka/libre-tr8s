@@ -36,6 +36,10 @@ use tr8s_emu::card::{self, Card};
 use tr8s_emu::front;
 use tr8s_emu::memory::{self, Memory};
 
+/// The app's own settings: files that are there while these are so.
+const LABELS_OFF: &str = "key labels off";
+const USB_SOUND: &str = "sound to USB";
+const MIX_ONLY: &str = "USB has the drums only in the mix, on channels 1 and 2. For a channel each, set USB Audio in UTILITY to INDIV, and store that with WRITE, System.";
 const TOOLBAR: f32 = 52.0;
 /// Megabytes. The firmware formats it as FAT16, and as a file it takes only the space that's used.
 const BLANK_CARD: u32 = 2048;
@@ -154,6 +158,8 @@ pub struct App {
     usb: bool,
     /// Whether sound goes to the USB audio device and not the loudspeakers.
     usb_sound: bool,
+    /// Whether the user has seen that the drums have no USB channels of their own.
+    told_mix_only: bool,
     /// Whether the loudspeakers play too while it does.
     also: bool,
     /// The last recording, and its playback while that lasts.
@@ -202,6 +208,7 @@ impl App {
             stand_ins: true,
             usb: false,
             usb_sound: false,
+            told_mix_only: false,
             also: false,
             take: None,
             player: None,
@@ -553,6 +560,34 @@ impl App {
         if self.usb_sound {
             self.say(format!("Sound goes to the input “{}”: record or monitor it in a music program. The drums have their own channels once USB Audio in UTILITY is INDIV.", usb_device::NAME));
         }
+        // One that can't work isn't worth trying again at every start.
+        self.remember(USB_SOUND, self.usb_sound && usb_device::installed());
+    }
+
+    /// Notices when sound can't play where it should. Says whether anything changed.
+    fn check_sound(&mut self) -> bool {
+        let Some(why) = self.run.as_ref().and_then(|r| r.engine.silent()) else { return false };
+        if self.usb_sound {
+            // Better heard here than nowhere. The choice is kept for the next start.
+            self.usb_sound = false;
+            self.send(Command::Sound(self.output()));
+            self.say(format!("Sound plays on this Mac, as it couldn't go to USB: {why}."));
+        } else {
+            self.sound = false;
+            self.say(format!("Couldn't play sound: {why}"));
+        }
+        true
+    }
+
+    /// Tells once that USB has no drum on its own. Other messages come first, and it stays until the window
+    /// is looked at, as a music program may cover it.
+    fn warn_mix_only(&mut self) -> bool {
+        if !self.frame.mix_only || self.told_mix_only || self.message.is_some() {
+            return false;
+        }
+        self.told_mix_only = self.focused.get();
+        self.say(MIX_ONLY);
+        true
     }
 
     fn toggle_usb(&mut self) {
@@ -561,6 +596,7 @@ impl App {
         if !self.usb && self.usb_sound {
             self.usb_sound = false;
             self.send(Command::Sound(self.output()));
+            self.remember(USB_SOUND, false);
         }
     }
 
@@ -650,17 +686,17 @@ impl App {
 
     fn toggle_labels(&mut self) {
         self.labels = !self.labels;
-        self.remember_labels();
+        self.remember(LABELS_OFF, !self.labels);
     }
 
-    /// The one setting the app itself has: a file that is there while the key labels are off.
-    fn labels_file(&self) -> Option<PathBuf> {
-        Some(self.folder.as_ref()?.join("key labels off"))
+    fn remembers(&self, setting: &str) -> bool {
+        self.folder.as_ref().is_some_and(|f| f.join(setting).exists())
     }
 
-    fn remember_labels(&mut self) {
-        let Some(file) = self.labels_file() else { return };
-        let done = if self.labels { std::fs::remove_file(&file) } else { std::fs::create_dir_all(file.parent().unwrap()).and_then(|()| std::fs::write(&file, "")) };
+    fn remember(&mut self, setting: &str, on: bool) {
+        let Some(folder) = &self.folder else { return };
+        let file = folder.join(setting);
+        let done = if on { std::fs::create_dir_all(folder).and_then(|()| std::fs::write(&file, "")) } else { std::fs::remove_file(&file) };
         if let Err(e) = done
             && e.kind() != std::io::ErrorKind::NotFound
         {
@@ -719,18 +755,7 @@ fn poll(app: &mut App, _: f64, tx: &mut Tx) -> bool {
         }
         changed = true;
     }
-    if let Some(why) = app.run.as_ref().and_then(|r| r.engine.silent()) {
-        if app.usb_sound {
-            // Better heard here than nowhere.
-            app.usb_sound = false;
-            app.send(Command::Sound(app.output()));
-            app.say(format!("Couldn't send sound over USB: {why}."));
-        } else {
-            app.sound = false;
-            app.say(format!("Couldn't play sound: {why}"));
-        }
-        changed = true;
-    }
+    changed |= app.check_sound();
     if let Some(news) = app.run.as_ref().and_then(|r| r.engine.news()) {
         app.say(news);
         changed = true;
@@ -749,6 +774,7 @@ fn poll(app: &mut App, _: f64, tx: &mut Tx) -> bool {
             changed = true;
         }
     }
+    changed |= app.warn_mix_only();
     let menu = app.menu_state();
     if app.menu.as_ref() != Some(&menu) {
         if let Some(handle) = app.handle.get() {
@@ -1370,7 +1396,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         app.folder = keeper::folder();
     }
     // Shown until someone turns them off.
-    app.labels = !picture && app.labels_file().is_none_or(|f| !f.exists());
+    app.labels = !picture && !app.remembers(LABELS_OFF);
+    app.usb_sound = app.remembers(USB_SOUND);
     if app.flash.as_ref().is_some_and(|f| f.len() != FLASH_SIZE) {
         return Err(format!("--flash: a boot flash dump is {FLASH_SIZE} bytes").into());
     }
@@ -1381,7 +1408,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if let Some(path) = arguments.ext_in {
         app.plug = Some(Plug::file(&path).map_err(|e| format!("--ext-in {}: {e}", path.display()))?);
     }
-    app.usb = arguments.usb;
+    app.usb = arguments.usb || app.usb_sound;
     let image = arguments.image;
     app.read_recent();
     // With room for the keys' hints, as they can be turned on at any size.
@@ -1822,6 +1849,120 @@ pub mod tests {
         app.toggle_usb_sound();
         app.toggle_sound();
         assert!(app.output().is_none() && app.usb_sound);
+    }
+
+    #[test]
+    fn sound_to_usb_is_remembered_until_it_is_turned_off() {
+        let dir = std::env::temp_dir().join(format!("tr8s-app-usb-{}", std::process::id()));
+        let app = || {
+            let mut app = App::new();
+            app.folder = Some(dir.clone());
+            app
+        };
+        assert!(!app().remembers(USB_SOUND));
+        app().toggle_usb_sound();
+        let mut second = app();
+        assert!(second.remembers(USB_SOUND));
+        // Muting is something else.
+        (second.usb, second.usb_sound) = (true, true);
+        second.toggle_sound();
+        assert!(second.remembers(USB_SOUND));
+        second.toggle_usb_sound();
+        assert!(!second.remembers(USB_SOUND));
+        // Pulling the cable turns it off too.
+        second.toggle_usb_sound();
+        second.toggle_usb();
+        assert!(!second.remembers(USB_SOUND));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A machine that has nothing but trouble with its sound.
+    struct Silent(Cell<Option<String>>);
+
+    impl Drive for Silent {
+        fn send(&self, _: Command) {}
+        fn frame(&self) -> Frame {
+            Frame::default()
+        }
+        fn details(&self) -> Details {
+            Details::default()
+        }
+        fn take(&self) -> Option<Take> {
+            None
+        }
+        fn silent(&self) -> Option<String> {
+            self.0.take()
+        }
+        fn news(&self) -> Option<String> {
+            None
+        }
+    }
+
+    #[test]
+    fn a_missing_usb_device_plays_here_and_the_choice_is_kept() {
+        let Some(image) = image() else { return };
+        let dir = std::env::temp_dir().join(format!("tr8s-app-no-usb-{}", std::process::id()));
+        let mut app = App::new();
+        app.folder = Some(dir.clone());
+        app.remember(USB_SOUND, true);
+        (app.usb, app.usb_sound) = (true, true);
+        let media = Media::firmware(std::fs::read(image).unwrap()).unwrap();
+        app.run = Some(Run { engine: Box::new(Silent(Cell::new(Some("not installed".into())))), media, name: String::new(), still: false });
+        app.frame.mix_only = true;
+        assert!(app.check_sound() && !app.warn_mix_only());
+        assert_eq!(app.output(), Some(To::Speakers));
+        assert!(app.message.as_ref().unwrap().0.contains("not installed"), "{:?}", app.message);
+        assert!(app.remembers(USB_SOUND));
+        // What the drums lack waits for that message to go, and is told until someone sees it, once.
+        assert!(!app.told_mix_only);
+        app.focused.set(false);
+        for seen in [false, false, true] {
+            app.focused.set(seen);
+            app.message = None;
+            app.warn_mix_only();
+            assert_eq!(app.message.as_ref().unwrap().0, MIX_ONLY);
+            assert_eq!(app.told_mix_only, seen);
+        }
+        app.message = None;
+        assert!(!app.warn_mix_only());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn drums_that_are_only_in_the_mix_are_noticed() {
+        let Some(image) = image() else { return };
+        let dump = |name: &str| local(name).map(|path| Arc::new(std::fs::read(path).unwrap()));
+        let mut media = Media::firmware(std::fs::read(&image).unwrap()).unwrap();
+        (media.flash, media.nor) = (dump("boot-flash.bin"), dump("sample-flash.bin"));
+        if media.flash.is_none() || media.nor.is_none() {
+            return;
+        }
+        let mut r = Runner::new(&media);
+        r.apply(Command::Usb(true));
+        r.apply(Command::Sound(Some(To::Usb)));
+        let run = |r: &mut Runner, ms| (0..ms).for_each(|_| r.sound_step());
+        let press = |r: &mut Runner, id| {
+            r.apply(Command::Button(id, true));
+            r.apply(Command::Button(id, false));
+            run(r, 300);
+        };
+        run(&mut r, 6000);
+        assert!(!r.frame().mix_only, "nothing plays yet");
+        press(&mut r, front::START);
+        run(&mut r, 5000);
+        assert!(r.frame().mix_only);
+        // USB Audio is the 13th setting, and INDIV comes after ASGN.
+        press(&mut r, front::UTILITY);
+        r.apply(Command::Encoder(0, 12));
+        run(&mut r, 300);
+        assert!(r.frame().text().contains("USB Audio"), "{}", r.frame().text());
+        press(&mut r, front::ENTER);
+        r.apply(Command::Encoder(0, 1));
+        run(&mut r, 300);
+        press(&mut r, front::ENTER);
+        assert!(!r.frame().mix_only, "{}", r.frame().text());
+        run(&mut r, 5000);
+        assert!(!r.frame().mix_only);
     }
 
     /// macOS slows a real-time thread to a crawl if it works too long without a pause.

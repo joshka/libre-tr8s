@@ -80,6 +80,12 @@ pub fn bytes(n: u64) -> String {
     if v.fract() < 0.05 || v >= 100.0 { format!("{v:.0} {name}") } else { format!("{v:.1} {name}") }
 }
 
+/// What counts as sound in the USB mix, and what the other channels stay below while nothing goes there.
+const AUDIBLE: f32 = 0.005;
+const SILENT: f32 = 1e-5;
+/// Milliseconds of sound in the mix alone before that is worth telling.
+const MIX_ALONE: u32 = 1000;
+
 /// The master output at 96 kHz.
 pub type Take = Arc<Vec<[f32; 2]>>;
 
@@ -103,6 +109,8 @@ pub struct Frame {
     pub fault: Option<String>,
     /// Whether the memory has changes that are kept for the next run.
     pub kept: bool,
+    /// Whether USB carries the mix but no drum on its own, because `USB Audio` is ASGN.
+    pub mix_only: bool,
 }
 
 impl Default for Frame {
@@ -121,6 +129,7 @@ impl Default for Frame {
             speed: 0.0,
             fault: None,
             kept: false,
+            mix_only: false,
         }
     }
 }
@@ -202,6 +211,8 @@ pub struct Runner {
     live: Option<Live>,
     /// Where sound goes, or went last.
     to: To,
+    /// Milliseconds with sound in the USB mix since one of the other channels had any, or could have a drum's.
+    mix_alone: u32,
     also: bool,
     /// Why there is no sound, until someone reads it.
     pub silent: Option<String>,
@@ -278,7 +289,7 @@ impl Runner {
         }
         m.set_stand_ins(media.stand_ins.then_some(&media.image[..]));
         Runner {
-            m, paused: false, speed: 0.0, releases: vec![], pressed: vec![], midi: MidiLog::default(), midi_in: Timing::default(), midi_port: "none".into(), midi_received: 0, began: Instant::now(), triggers: Default::default(), usb_events: 0, listening: None, usb_ports: Err("off".into()), usb_in: Timing::default(), usb_received: 0, log: None, sound_log: Default::default(), tail: Default::default(), keeper: None, news: None, dump: None, live: None, to: To::default(), also: false, silent: None, recording: None, take: None
+            m, paused: false, speed: 0.0, releases: vec![], pressed: vec![], midi: MidiLog::default(), midi_in: Timing::default(), midi_port: "none".into(), midi_received: 0, began: Instant::now(), triggers: Default::default(), usb_events: 0, listening: None, usb_ports: Err("off".into()), usb_in: Timing::default(), usb_received: 0, log: None, sound_log: Default::default(), tail: Default::default(), keeper: None, news: None, dump: None, live: None, to: To::default(), mix_alone: 0, also: false, silent: None, recording: None, take: None
         }
     }
 
@@ -405,6 +416,7 @@ impl Runner {
         let usb = &mut self.m.bus.io.dsp.audio.usb;
         usb.record = on;
         usb.received.clear();
+        self.mix_alone = 0;
     }
 
     pub fn play(&mut self, mut live: Live) {
@@ -440,7 +452,14 @@ impl Runner {
             }
             news = self.sound_log.step(made.len(), due, live.missed());
         }
+        let heard = |channels: std::ops::Range<usize>, least: f32| audio.usb.received.iter().any(|s| s[channels.clone()].iter().any(|v| v.abs() > least));
+        let (mix, others) = (heard(0..2, AUDIBLE), heard(2..TO_COMPUTER, SILENT));
         audio.usb.received.clear();
+        if others || !self.m.usb_audio_is_assign() {
+            self.mix_alone = 0;
+        } else if mix {
+            self.mix_alone += 1;
+        }
         if let Some(news) = news {
             let ms = self.ms();
             self.note_line(&format!("SOUND {ms} {news}"));
@@ -556,6 +575,7 @@ impl Runner {
             quality: self.live.as_ref().map(|l| (l.quality() * 20.0).round() / 20.0),
             speed: self.speed,
             kept: self.keeper.as_ref().is_some_and(|k| !k.memory().is_empty()),
+            mix_only: self.mix_alone >= MIX_ALONE,
             fault: self.m.stopped().map(|(core, why)| format!("Core {core} stopped: {why:x?}")).or_else(|| io.dsp.audio.cores.iter().find_map(|c| c.fault.clone())),
         }
     }

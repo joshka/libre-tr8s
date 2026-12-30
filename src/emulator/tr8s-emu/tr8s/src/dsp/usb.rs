@@ -14,6 +14,11 @@ pub const FROM_COMPUTER: usize = 8;
 pub const CHANNELS: [&str; TO_COMPUTER] =
     ["MIX L", "MIX R", "BD", "SD", "LT", "MT", "HT", "RS", "HC", "CH", "OH", "CC", "RC", "EXT IN"];
 
+/// Where the firmware tells DSP5 what the third channel to the computer carries, and the number that
+/// stands for ASSIGN OUT 1 there.
+pub const THIRD: u32 = 0x4112_82e8;
+pub const ASSIGN_OUT_1: u32 = 181;
+
 /// One sample's words, as the program takes them.
 #[derive(Default)]
 pub struct Port {

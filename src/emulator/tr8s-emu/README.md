@@ -261,10 +261,14 @@ It asks for an administrator's password, and restarts the Mac's audio service, s
 playing first. `make test` tries the device without installing it.
 
 Then choose Device > Send Sound to USB Audio Device in the app, and record or monitor the input “TR-8S (emulator)” in the
-music program, at 96 kHz. The channels are as above, so for separate drums set UTILITY's `USB Audio` to INDIV. The
-app's own loudspeaker sound stops meanwhile, as you would hear everything twice. To hear the mix here all the same,
+music program, at 96 kHz. The channels are as above, so for separate drums set UTILITY's `USB Audio` to INDIV, and
+store that with WRITE, System, or it is ASGN again at the next start. The app says so when the drums play only in the
+mix. The app's own loudspeaker sound stops meanwhile, as you would hear everything twice. To hear the mix here all the same,
 choose Device > Also Play on This Mac; it is some 20 ms later than without USB, and USB isn't affected. Levels are the DSPs' own, which
 are low: turn them up in the music program. Device > Play Sound on This Mac goes back.
+
+The app remembers this choice for the next start, but not with `--no-save`. If the sound device is missing then, sound
+plays on this Mac and the app says why.
 
 This adds under 0.1% of a core. The emulator itself needs about a whole core at full quality; with less it lowers the
 quality of all channels alike, as the toolbar then says.
