@@ -1111,6 +1111,7 @@ fn menus(state: Menu) -> Vec<MenuItem<App>> {
             .enabled(running),
         MenuItem::new("Button Combinations", |s: &mut App, tx| s.read_guide(COMBINATIONS, tx)).id("help-combinations").menu("Help"),
         MenuItem::new("Emulator Guide", |s: &mut App, tx| s.read_guide(GUIDE, tx)).id("help-guide").menu("Help"),
+        MenuItem::new("Using a Music Program", |s: &mut App, tx| s.read_guide(MUSIC_PROGRAMS, tx)).id("help-music-programs").menu("Help"),
         MenuItem::new("Roland's TR-8S Reference Manual (PDF)", |s: &mut App, tx| {
             if let Err(e) = tx.open_url(MANUAL) {
                 s.say(format!("Can't open the manual: {e}"));
@@ -1126,6 +1127,7 @@ fn menus(state: Menu) -> Vec<MenuItem<App>> {
 /// The guides, from this crate's folder.
 const COMBINATIONS: &str = "../docs/key-combinations.md";
 const GUIDE: &str = "../README.md";
+const MUSIC_PROGRAMS: &str = "../docs/usb-sound.md";
 /// For v3.00, on Roland's site.
 const MANUAL: &str = "https://static.roland.com/assets/media/pdf/TR-8S_Reference_eng05_W.pdf";
 
