@@ -272,8 +272,10 @@ Tasks and unfamiliar programs are not carried out, but `Dsp::dspm` counts and fl
 2. **Two transfers** on DSP5 are skipped, as their meaning isn't known. The report of `tr8s boot --wav` names them.
 3. **Level.** Each drum's USB channel on a TR-8S is a third of what DSP5 holds after the kit's gain, for nearly every drum
    compared (**confirmed**). The gain of the analog outputs isn't known.
-4. **Overflows.** A few places on DSP1, DSP2 and DSP3 leave the DSPs' number range in some patterns. None is heard as a
-   steady tone. An instruction there may still be misread (**likely**).
+4. **An unstable filter.** The one at DSP0 `6482` (`5482`, `7482` and DSP2 `5482` are copies) grows until its sums overflow, in
+   patterns 1-03, 1-07, 2-14 and 2-15. In 2-15 a coefficient is −2.17, and no such filter is stable beyond ±2, so we
+   probably misread how it is worked out (**likely**). Only 2-15 is known to let it be heard: its SD peaks at 11 where a
+   TR-8S's peaks at 0.12.
 
 ## Recordings
 
@@ -351,9 +353,22 @@ A DSP reaches them through its bank 2, `0x4000` up (`tr8s/src/dsp/delay.rs`).
 
 ## Instructions that the TR-8S needs beyond roland-plugout-reveng
 
-**Disputed: what happens when a sum is too large.** The emulator wraps around at 512, as measured on a SYSTEM-8 and
-SYSTEM-1. libre-tr8s's [instruction set notes](https://github.com/marekstodolny/libre-tr8s/blob/f5221ff83b82caa536e5b328f27de9e23b15ffa3/docs/analysis/internals/dsp-instruction-set.md?plain=1#L56-L58) have it stopping
-just below 512, measured on a TR-8S. We haven't settled it.
+**A sum that is too large stops at the largest number**, 512 − 2⁻²⁰, or its negative (**likely**). The flags still say that it
+was out of range.
+
+- libre-tr8s's [instruction set notes](https://github.com/marekstodolny/libre-tr8s/blob/f5221ff83b82caa536e5b328f27de9e23b15ffa3/docs/analysis/internals/dsp-instruction-set.md?plain=1#L56-L58) say so of a TR-8S, as observed, but give no
+  example. roland-plugout-reveng measured something else on a SYSTEM-8 and a SYSTEM-1: 300 + 300 gives 88, the remainder of
+  512.
+- It covers unit A and the multiplier, once for the whole sum: a product may pass 512 on the way. That the
+  multiplier does the same as unit A is a **guess**, and so are the flags, which were measured only on the SYSTEM-8 and
+  SYSTEM-1.
+- Unit B is as measured on those: shifts and bit operations wrap around. What its additions do is not known, and we let them
+  pass 512. In the five patterns looked at, they never did.
+- The recordings of a TR-8S can't tell which is right. In 19 patterns whose sums overflow, all 14 USB channels are the same
+  either way. The exception is 2-15, whose SD is wrong both ways: see [Where the sound stops](#where-the-sound-stops).
+- [Live sound](#live-sound-differs-from-the-exact-rendering) gains from it. Without rounding, a level that dies away never
+  reaches 0, and its logarithm falls below −512. Wrapped around, that made the live BD of 3-15 differ from the exact one by
+  30% of its level; stopping, by 0.005%.
 
 - **Noise**, unit B `e`, bits 7–6 `11`, mode 3: one step of a register of 29 bits, held as −1 to 1 with the top bit as the
   sign. It moves right, and when a one falls out it is XORed with the top 29 bits of the CRC-32 polynomial,

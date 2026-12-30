@@ -13,6 +13,8 @@ use super::usb;
 const RING: usize = 0x800;
 const TURNS: f64 = 16384.0;
 pub const DSPS: usize = 6;
+/// The largest number a register holds, 29 bits of 2^-20.
+const LARGEST: f64 = 512.0 - 1.0 / 1_048_576.0;
 
 /// Bits of a double that survive the DSP's 29-bit mantissa, by exponent.
 pub static KEEP: [u64; 2048] = keep();
@@ -214,7 +216,7 @@ pub struct Core {
     pub trace: std::ops::Range<u64>,
     /// Only these addresses, or everything when empty.
     pub trace_at: Vec<usize>,
-    /// Where a multiply first left the number range, by address: sample and count.
+    /// Where a sum first left the number range, by address: sample and count.
     pub overflows: std::collections::BTreeMap<u16, (u64, u64)>,
 }
 
@@ -592,14 +594,15 @@ impl Core {
         self.results[unit as usize & 15] = Result { v, zero: v == 0.0 };
     }
 
-    /// Measured for unit A; a guess for the multiplier.
+    /// A sum of unit A or the multiplier that is too large stops at the largest number. The flags see the whole sum.
+    /// libre-tr8s says so of the TR-8S, without its measurements; roland-plugout-reveng measured the remainder of 512
+    /// on a SYSTEM-8 and a SYSTEM-1. See docs/hardware.md.
     #[cold]
     #[inline(never)]
     fn overflow(&mut self, d: u8, unit: u8, pc: usize, whole: f64) {
         self.overflows.entry(pc as u16).or_insert((self.t, 0)).1 += 1;
-        let r = quant(whole % 512.0);
-        self.writes.set(d as usize, r);
-        self.results[unit as usize & 15] = Result { v: whole, zero: r == 0.0 };
+        self.writes.set(d as usize, whole.clamp(-LARGEST, LARGEST));
+        self.results[unit as usize & 15] = Result { v: whole, zero: false };
     }
 
     /// Runs a unit that may write several registers and leaves its flags' value.
@@ -918,5 +921,46 @@ mod tests {
         assert!(after(0x9f26, [0.0; 8])[1] < -10.0);
         // The bit crusher shifts r2 by r6 = 15.
         assert_eq!(after(0xac8e, [0.0, 0.0, 2f64.powi(-28), 0.0, 0.0, 0.0, 15.0, 0.0])[2], 2f64.powi(-13));
+    }
+
+    /// Registers and flags after one sample of a program, translated or not.
+    fn ran(program: &[u16], regs: [f64; 8], translate: bool, live: bool) -> ([f64; 8], u32) {
+        let mut core = Core::new(0);
+        match &mut core.jit {
+            Some(jit) if translate => jit.set_live(live),
+            jit => *jit = None,
+        }
+        core.regs = regs;
+        core.sample(&mut Shared::new(), &|at| program.get(at).copied().unwrap_or(0), 0);
+        assert_eq!(core.fault, None);
+        (core.regs, core.flags >> 4 & 15)
+    }
+
+    #[test]
+    fn sums_too_large_stop_at_the_largest_number() {
+        assert_eq!(quant(511.999_999_9), LARGEST);
+        assert_eq!(super::super::decode::raw(0x7fff_ffff), LARGEST);
+        // Each sets flags, which take effect after the next instruction, r7 = r7.
+        let next = [0x48 << 5 | 2, 0x7c47, 0];
+        let sum = [&[0xc0 << 5 | 3, 0x2c01, 0x99b1][..], &next].concat(); // r2 = r0 + r1
+        let mac = [&[0xa0 << 5 | 4, 0x2401, 0x99b1, 0x0004][..], &next].concat(); // r2 = r0 * r1 + r4
+        // Not zero, not negative, in range, zero or negative: from bit 0 up.
+        let (over, under, inside) = (0b0011, 0b1001, 0b0111);
+        for (program, a, b, c, want, flags) in [
+            (&sum, 300.0, 300.0, 0.0, LARGEST, over),
+            (&sum, -300.0, -300.0, 0.0, -LARGEST, under),
+            (&sum, 256.0, 256.0, 0.0, LARGEST, over),
+            (&sum, 400.0, 100.0, 0.0, 500.0, inside),
+            (&mac, 30.0, 30.0, 0.0, LARGEST, over),
+            (&mac, -30.0, 30.0, 0.0, -LARGEST, under),
+            // Only the whole sum counts, not the product on the way.
+            (&mac, 30.0, 30.0, -500.0, 400.0, inside),
+        ] {
+            let regs = [a, b, 0.0, 0.0, c, 0.0, 0.0, 0.0];
+            for (translate, live) in [(false, false), (true, false), (true, true)] {
+                let (after, set) = ran(program, regs, translate, live);
+                assert_eq!((after[2], set), (want, flags), "{a} {b} {c}, translated {translate}, live {live}");
+            }
+        }
     }
 }
