@@ -108,7 +108,7 @@ pub struct Cpu {
     pub cycles: u64,
     /// Until when nothing but this core runs, for `skip.rs`. 0 when every instruction is to run.
     pub(crate) skip_to: u64,
-    /// How many turns `skip.rs` has left out: of waits for the lights, bytes copied from the boot flash, and waits
+    /// How many turns `skip.rs` has left out: of waits that give up, bytes copied from the boot flash, and waits
     /// for a flag.
     pub skipped: [u64; 3],
     pub sleeping: bool,

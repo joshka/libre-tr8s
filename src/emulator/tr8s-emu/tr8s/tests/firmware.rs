@@ -1283,6 +1283,45 @@ fn more_threads_make_the_same_live_sound() {
     assert!(a == b, "different at sample {:?}", a.iter().zip(&b).position(|(a, b)| a != b));
 }
 
+/// Live DSPs that fall behind and do many samples at once hear of everything the firmware wrote at the same sample as
+/// those that keep up.
+#[test]
+fn live_sound_is_the_same_however_far_the_dsps_fall_behind() {
+    let sound = |every: u64| {
+        let mut m = machine(true)?;
+        run(&mut m, 4700);
+        let dsp = &mut m.bus.io.dsp;
+        dsp.set_live(true);
+        dsp.audio.on = true;
+        let play = |m: &mut Machine, ms: u64| {
+            for step in 1..=ms * 96 {
+                m.run(1875);
+                if step % every == 0 {
+                    m.run_dsps();
+                }
+            }
+        };
+        for button in [front::KIT, front::START] {
+            m.button(button, true);
+            play(&mut m, 60);
+            m.button(button, false);
+            play(&mut m, 200);
+        }
+        for _ in 0..3 {
+            m.encoder(0, 1);
+            play(&mut m, 150);
+        }
+        Some(std::mem::take(&mut m.bus.io.dsp.audio.out))
+    };
+    // In samples: each, and as seldom as it gets.
+    let (Some(often), Some(seldom)) = (sound(1), sound(96)) else { return };
+    assert!(often.iter().any(|s| s[0].abs() > 1e-3), "silent");
+    assert_eq!(often.len(), seldom.len());
+    if let Some(at) = (0..often.len()).find(|&i| often[i].map(f32::to_bits) != seldom[i].map(f32::to_bits)) {
+        panic!("differs from sample {at}: {:?} and {:?}", often[at], seldom[at]);
+    }
+}
+
 /// The first drum of the pattern and what surrounds it, as the app plays it at some pace.
 fn live(pace: f64) -> Option<Vec<[f32; 2]>> {
     let mut m = machine(true)?;

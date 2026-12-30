@@ -68,7 +68,7 @@ When both cores are asleep, the clock jumps to the next timer or device event. E
 `next_event`.
 
 The firmware often waits without sleeping: it reads a flag over and over, until an interrupt or the other core sets
-it. `skip.rs` recognises such loops, two of them by a checksum, and works out their turns instead of doing them, up to
+it. `skip.rs` recognises such loops, one of them by a checksum, and works out their turns instead of doing them, up to
 the end of the time slice. The result is the same, which a test checks. Without this, the screen saver, starting, and
 changing kits would take more time than there is, and the sound would get rough.
 
@@ -104,9 +104,13 @@ GPIO pins, the CRC engine and the cycle counter are small enough to live in `io.
 ## Sound
 
 The DSPs run at 96,000 samples a second, one sample for every 1,875 CPU cycles. `Dsp::poll` works out how many
-samples are due and runs them. This happens whenever a core touches the DSPs' memory or a device event is due, so
-every write from the firmware lands at the right sample. Live DSPs otherwise fall up to 1 ms behind and then do many
-samples at once, as single ones can't be shared among threads.
+samples are due and runs them. Live DSPs may fall up to 1 ms behind and then do many samples at once, as single ones can't
+be shared among threads. They catch up at once when a core reads their data memory.
+
+What the firmware writes waits in a list with its sample (`side.rs`), and each pair of DSPs takes in its own part when it
+gets there. So every write lands at the right sample, however far behind the DSPs are. That matters most when a kit
+changes, which takes some 20,000 writes in 20 ms. The DSPs keep their own copy of the registers for this, as the firmware may
+already have changed them again.
 
 For each sample, in order:
 

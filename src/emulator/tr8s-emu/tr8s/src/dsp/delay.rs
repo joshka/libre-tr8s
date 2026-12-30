@@ -32,7 +32,9 @@ struct Line {
 #[derive(Default)]
 struct Memory {
     table: Vec<[u32; 2]>,
+    /// The entries in use, worked out again before a sample if the table has changed: a new kit writes thousands of words.
     lines: Vec<Line>,
+    changed: bool,
     words: Vec<f32>,
 }
 
@@ -50,6 +52,19 @@ pub fn entry(a: u32) -> Option<(usize, usize, usize)> {
         .then_some(((off >> 20) as usize, (at / TABLE) as usize, (at % TABLE / 4) as usize))
 }
 
+impl Memory {
+    fn list(&mut self) {
+        self.changed = false;
+        self.lines.clear();
+        let used = self.table.iter().filter(|e| **e != [0; 2] && e[0] & OFF != OFF);
+        self.lines.extend(used.map(|e| Line {
+            write: e[0] >> 31 == 1,
+            address: (e[0] & OFF) as usize,
+            word: (e[1] >> 20 & 0x1fff) as usize,
+        }));
+    }
+}
+
 impl Delay {
     pub fn set(&mut self, memory: usize, at: usize, v: u32) {
         let m = &mut self.memories[memory];
@@ -60,15 +75,8 @@ impl Delay {
             m.table = vec![[0; 2]; ENTRIES];
             m.words = vec![0.0; SIZES[memory]];
         }
+        m.changed |= m.table[at / 2][at & 1] != v;
         m.table[at / 2][at & 1] = v;
-        let used = m.table.iter().filter(|e| **e != [0; 2] && e[0] & OFF != OFF);
-        m.lines = used
-            .map(|e| Line {
-                write: e[0] >> 31 == 1,
-                address: (e[0] & OFF) as usize,
-                word: (e[1] >> 20 & 0x1fff) as usize,
-            })
-            .collect();
     }
 
     pub fn clear(&mut self, memory: usize) {
@@ -78,6 +86,9 @@ impl Delay {
     /// Moves what the DSP left in its page of bank 2 out, and what it reads in two samples in.
     pub fn sample(&mut self, t: u64, page: &mut [f64]) {
         for m in &mut self.memories {
+            if m.changed {
+                m.list();
+            }
             let last = m.words.len().wrapping_sub(1);
             let place = |a: usize| (a as u64).wrapping_sub(t) as usize & last;
             for l in m.lines.iter().filter(|l| l.write) {

@@ -444,6 +444,11 @@ impl Runner {
         self.sound_log = Default::default();
     }
 
+    #[cfg(test)]
+    pub fn wants_sound(&self) -> bool {
+        self.live.as_ref().is_some_and(Live::wants)
+    }
+
     /// One step with its sound.
     pub fn sound_step(&mut self) {
         let start = Instant::now();

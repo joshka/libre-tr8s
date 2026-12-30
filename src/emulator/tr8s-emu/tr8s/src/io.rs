@@ -230,8 +230,12 @@ impl Io {
         self.set_irq(USB_POWER, high == wanted && !masked);
         let usb = self.usb_audio();
         let set = &self.dsp.audio.usb;
-        if usb != [set.to_computer, set.from_computer] || !self.dsp.can_wait(self.now) {
+        let changed = usb != [set.to_computer, set.from_computer];
+        if changed || !self.dsp.can_wait(self.now) {
             self.poll_dsp();
+        }
+        if changed {
+            self.dsp.catch_up(&self.nor.data);
             // What was made so far went the way things were until now.
             [self.dsp.audio.usb.to_computer, self.dsp.audio.usb.from_computer] = usb;
         }
@@ -401,6 +405,9 @@ impl Io {
             0x4110_00e0..=0x4110_00e8 => self.nor.read(a & 0xff),
             crate::dsp::BASE..crate::dsp::END => {
                 self.poll_dsp();
+                if self.dsp.is_theirs(a) {
+                    self.dsp.catch_up(&self.nor.data);
+                }
                 self.dirty = true;
                 self.dsp.read(a)
             }
@@ -486,7 +493,7 @@ impl Io {
                 } else {
                     let shift = 8 * (a & 3);
                     let mask = ((1 << (8 * size)) - 1) << shift;
-                    self.dsp.mem[((a & !3) - crate::dsp::BASE) as usize / 4] & !mask | v << shift & mask
+                    self.dsp.mem.get(((a & !3) - crate::dsp::BASE) as usize / 4) & !mask | v << shift & mask
                 };
                 self.dsp.write(a & !3, v);
                 self.dirty = true;

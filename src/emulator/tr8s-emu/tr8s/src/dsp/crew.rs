@@ -81,9 +81,6 @@ fn help(desk: &Desk, first: usize) {
             continue;
         }
         let _leave = Leave(desk);
-        // Another thread may have translated code since.
-        #[cfg(target_arch = "aarch64")]
-        unsafe { std::arch::asm!("isb") };
         // Counted in, so the round stays until this thread leaves.
         unsafe { &*(desk.round.load(Acquire) as *const Round) }.work(first);
     }

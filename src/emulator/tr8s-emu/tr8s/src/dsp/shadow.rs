@@ -3,7 +3,7 @@
 //! for a future sample must still be rejected by the call probe.
 use super::{
     BASE, DSPM_PROGRAM, Dsp, EVENT_ENV, EVENTS, PROGRAM, PROGRAM_CHECK, Running, decode_data,
-    delay, duration, encode_data, program_port_base, to_raw, word,
+    delay, duration, encode_data, env_entry, program_port_base, to_raw, word,
 };
 use std::collections::BTreeMap;
 
@@ -32,9 +32,10 @@ impl Envelope {
         let slot = (base as usize & 0x7fff) / 16;
         let at = word(base);
         let mut e = Self {
-            words: dsp.mem[at..at + 4].try_into().unwrap(),
+            words: std::array::from_fn(|i| dsp.mem.get(at + i)),
             value: dsp.audio.cores[n].params[slot],
-            running: dsp.running.iter().copied().find(|r| r.at == at),
+            // The DSPs' side knows where a ramp started from.
+            running: dsp.audio.side.parts[n / 2].running.iter().copied().find(|r| r.at == at),
         };
         if let Some(r) = e.running
             && sample >= r.start + r.samples
@@ -150,7 +151,7 @@ impl Shadow {
         self.words
             .get(&a)
             .copied()
-            .unwrap_or_else(|| dsp.mem[word(a)])
+            .unwrap_or_else(|| dsp.mem.get(word(a)))
     }
 
     /// Mirror the byte-addressed constant port into the same disposable
@@ -218,7 +219,7 @@ impl Shadow {
         if sample < dsp.sample {
             return None;
         }
-        if let Some((n, offset)) = Dsp::env_entry(a) {
+        if let Some((n, offset)) = env_entry(a) {
             let e = self
                 .envelopes
                 .entry(a & !15)
@@ -252,7 +253,7 @@ impl Shadow {
         if sample < dsp.sample {
             return false;
         }
-        if let Some((n, _)) = Dsp::env_entry(a) {
+        if let Some((n, _)) = env_entry(a) {
             let e = self
                 .envelopes
                 .entry(a & !15)
@@ -446,7 +447,7 @@ mod tests {
                     for view in [slot, slot - 0x2_0000] {
                         assert_eq!(probe.read(&frozen, 0, view), Some(dsp.read(view)));
                     }
-                    assert_eq!(frozen.mem[word(slot)], 0);
+                    assert_eq!(frozen.mem.get(word(slot)), 0);
                 }
             }
             assert!(probe.write(&frozen, 0, port + 0x700, 0x5000_0000));

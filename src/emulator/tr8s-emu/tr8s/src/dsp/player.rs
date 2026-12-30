@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use super::exec::{Core, Shared};
+use super::side::Words;
 use super::word;
 use crate::stand_ins::{Recording, make};
 
@@ -96,7 +97,7 @@ impl Player {
         }
     }
 
-    pub fn write(&mut self, mem: &[u32], store: usize, a: u32, v: u32) {
+    pub fn write(&mut self, mem: &Words, store: usize, a: u32, v: u32) {
         let voice = a.wrapping_sub(START) as usize / 4;
         if a < START || voice >= VOICES {
             return;
@@ -111,7 +112,7 @@ impl Player {
         }
         let playing = self.playing.iter().position(|p| p.n == voice).map(|i| self.playing.swap_remove(i));
         if v >> 31 == 1 {
-            let wave = &mem[word(WAVE) + 8 * voice..][..8];
+            let wave = &mem.eight(word(WAVE) + 8 * voice);
             self.started += 1;
             let wave_start = wave[2];
             let end = at(wave, wave[4]);
@@ -128,18 +129,18 @@ impl Player {
     }
 
     /// Plays one sample of every voice onto the bus.
-    pub fn sample(&mut self, mem: &[u32], store: &[u8], cores: &[Core], shared: &mut [Shared]) {
+    pub fn sample(&mut self, mem: &Words, store: &[u8], cores: &[Core], shared: &mut [Shared]) {
         let unpacked = &mut self.unpacked;
         // The notes of a chord play to the same word, and add up.
-        let to = |n: usize| (mem[word(ROUTE) + 8 * n + 3] >> 8 & 0x3ff) as usize;
+        let to = |n: usize| (mem.get(word(ROUTE) + 8 * n + 3) >> 8 & 0x3ff) as usize;
         for shared in &mut shared[..2] {
             for voice in &self.playing {
                 shared.bus[to(voice.n)] = 0.0;
             }
         }
         self.playing.retain_mut(|Voice { n, pos, made, wave: samples, left, fade }| {
-            let wave = &mem[word(WAVE) + 8 * *n..][..8];
-            let route = &mem[word(ROUTE) + 8 * *n..][..8];
+            let wave = &mem.eight(word(WAVE) + 8 * *n);
+            let route = &mem.eight(word(ROUTE) + 8 * *n);
             let packed = *made || wave[0] & PACKED != 0;
             if packed && samples.is_none() && !pos.is_nan() {
                 let ends = [2, 3, 4].map(|i| at(wave, wave[i]));
@@ -240,7 +241,7 @@ mod tests {
     #[test]
     fn a_fade_ends_a_voice_and_starts_none() {
         let mut player = Player::default();
-        let mem = vec![0u32; word(ROUTE) + 8 * VOICES];
+        let mem = Words::new(word(ROUTE) + 8 * VOICES);
         let fade = 0x8440_1000;
         player.write(&mem, 0, START, fade);
         assert!(player.playing.is_empty());
@@ -252,15 +253,15 @@ mod tests {
 
     #[test]
     fn a_chords_notes_add_up() {
-        let mut mem = vec![0u32; word(ROUTE) + 8 * VOICES];
+        let mem = Words::new(word(ROUTE) + 8 * VOICES);
         let store: Vec<u8> = [0x00, 0x20].repeat(64);
         for n in 0..4 {
-            mem[word(WAVE) + 8 * n + 1] = crate::io::nor::BASE;
-            mem[word(WAVE) + 8 * n + 2] = 16 << 8;
-            mem[word(WAVE) + 8 * n + 4] = 100 << 8;
-            mem[word(ROUTE) + 8 * n + 1] = 0x10_0000;
-            mem[word(ROUTE) + 8 * n + 3] = 0x4000_1800;
-            mem[word(ROUTE) + 8 * n + 4] = 1 << 28;
+            mem.set(word(WAVE) + 8 * n + 1, crate::io::nor::BASE);
+            mem.set(word(WAVE) + 8 * n + 2, 16 << 8);
+            mem.set(word(WAVE) + 8 * n + 4, 100 << 8);
+            mem.set(word(ROUTE) + 8 * n + 1, 0x10_0000);
+            mem.set(word(ROUTE) + 8 * n + 3, 0x4000_1800);
+            mem.set(word(ROUTE) + 8 * n + 4, 1 << 28);
         }
         let play = |notes: u32| {
             let (mut player, mut shared) = (Player::default(), [Shared::new(), Shared::new()]);

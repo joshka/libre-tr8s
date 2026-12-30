@@ -305,7 +305,8 @@ shares it among three threads, which changes nothing in the sound.
 without the DSPs, on one thread and on three. `quality` is what the app would reach. Compare the `Gcycles`, as
 `time` also depends on what else the Mac is doing. `--patterns 1-01,2-12` chooses the patterns and `--ms` how long each plays.
 With `--scan` it plays all 128 stored patterns and lists the most demanding first, in two minutes. Its times are
-rough. With the dump's patterns, 2-12 costs the most.
+rough. With the dump's patterns, 2-12 costs the most. With `--kits` it changes kits while a pattern plays, and says for how long
+that takes more than its share of the time. The `sound` sum stays the same unless the sound changes.
 
 ## Licence
 
