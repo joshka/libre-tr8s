@@ -107,7 +107,7 @@ a top header, then a run of section headers each followed by that section's reco
 | `0x08` | 4 | section count | `5` |
 | `0x0C` | 4 | reserved | `0` |
 | `0x10` | 16 | name | space-padded; blank in factory data |
-| `0x20` | 12 | fingerprint | three version-varying words; algorithm not reproduced (see below) |
+| `0x20` | 12 | unit id | unique ID of the panel chip in the unit that wrote the data (see below) |
 | `0x2C` | 12 | reserved | `0` |
 | `0x38` | 4 | header checksum 1 | `CRC32` over the five concatenated section headers |
 | `0x3C` | 4 | header checksum 2 | `CRC32` over the top header's first `0x3C` bytes |
@@ -183,11 +183,11 @@ encoder is needed; edited preset data stays highly compressible, so there is amp
   (every stored checksum matches a recomputation).
 - **Inferred.** The three redundant copies exist for flash integrity / recovery; `PCMT` is a
   forward-compatibility reserve filled at runtime.
-- **Unknown.** The 12-byte fingerprint at top-header `0x20` varies exactly when the preset
-  data changes and has fixed sub-bytes, but it is not any tested CRC, Adler, FNV or Fletcher
-  of the sections — its algorithm is unresolved. Whether the device enforces it (versus using
-  the CRCs only to pick among the three copies) is an open question that gates how strict an
-  edit must be.
+- **Unit id.** The 12 bytes at top-header `0x20` are not a checksum of the sections. In exports and
+  backups the same field is the panel chip's unique ID (see
+  [t8p-container.md](t8p-container.md)). The factory values have the form of an STM32 unique ID too,
+  so they are **inferred** to come from the unit on which the factory data was saved.
+- **Unknown.** Whether the updater checks the value.
 
 ## Cross-version note
 
