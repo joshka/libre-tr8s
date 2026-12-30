@@ -45,8 +45,21 @@ numbers**, not raw vector indices.
 The install sites pass NVIC IRQ numbers directly: negative values are routed to the system-handler
 priority registers (SCB), non-negative ones to the NVIC priority bytes. Two high numbers seen on
 the install path are **0xBE and 0xBF (190, 191)**, which map to vector indices **206 and 207**
-(`16 + IRQ`). [observed in the app image; what hardware sources drive IRQ 190/191 is not visible
-here — unknown.]
+(`16 + IRQ`). [observed in the app image]
+
+In this image IRQ 190 and 191 are raised by **software**, not by a hardware block. The static handlers
+for IRQ 87–90, the [streaming buffers](peripheral-blocks.md), note the address of a buffer slot and
+then write 190 or 191 to the core's Software Trigger Interrupt Register (`0xE000EF00`). [observed]
+
+| IRQ | Handler | Buffer slot noted | Raises |
+|---:|---|---|---:|
+| 87 | `0x0100CEF4` | `0x40068000` | 190 |
+| 88 | `0x0100CF02` | `0x40068200` | 190 |
+| 89 | `0x0100CF10` | `0x4006A000` | 191 |
+| 90 | `0x0100CF1E` | `0x4006A380` | 191 |
+
+The routine at `0x600464A8` installs the handlers for 190 (`0x0100CEEC`) and 191 (`0x0100CEE4`). In
+v3.00 each only reads that address and returns, so the pair does no visible work. [observed]
 
 ## Known / inferred / unknown
 
@@ -56,8 +69,7 @@ here — unknown.]
   206/207.
 - **Inferred:** the install service is `tk_def_int` (argument shape; the callee is in the kernel
   module).
-- **Unknown:** the boot path that reaches the install sites; which hardware blocks raise IRQ
-  190/191.
+- **Unknown:** the boot path that reaches the install sites.
 
 See also: [TCM module](tcm-module.md) — the kernel module these handlers live in — and
 [RTOS tasks](rtos-tasks.md), where an event-flag wait-dispatch loop takes over once a handler
