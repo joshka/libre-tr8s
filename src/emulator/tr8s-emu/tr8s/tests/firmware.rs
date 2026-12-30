@@ -257,6 +257,16 @@ fn usb_sources(m: &mut Machine) -> [u32; 12] {
     std::array::from_fn(|n| (f32::from_bits(m.bus.io.dsp.read(0x4112_82e8 + 4 * n as u32)) * 16384.0) as u32)
 }
 
+/// Gives each drum its own USB channel, in UTILITY.
+fn separate_usb_channels(m: &mut Machine) {
+    tap(m, front::UTILITY);
+    find(m, "USB Audio");
+    tap(m, front::ENTER);
+    find(m, "INDIV");
+    tap(m, front::ENTER);
+    tap(m, front::UTILITY);
+}
+
 #[test]
 fn each_drum_has_its_own_usb_channel() {
     let Some(mut m) = usb_audio(14) else { return };
@@ -265,12 +275,7 @@ fn each_drum_has_its_own_usb_channel() {
     m.usb_send(0, &[0x99, 36, 100]);
     let (usb, _) = usb_peaks(&mut m, 200);
     assert!(usb[0] > 0.005 && usb[2..].iter().all(|&p| p < 1e-6), "{usb:?}");
-    tap(&mut m, front::UTILITY);
-    find(&mut m, "USB Audio");
-    tap(&mut m, front::ENTER);
-    find(&mut m, "INDIV");
-    tap(&mut m, front::ENTER);
-    tap(&mut m, front::UTILITY);
+    separate_usb_channels(&mut m);
     assert_eq!(usb_sources(&mut m), std::array::from_fn(|n| 124 + n as u32));
     // A kit whose drums die away soon enough to tell apart.
     tap(&mut m, front::PTN_SELECT);
@@ -298,6 +303,25 @@ fn each_drum_has_its_own_usb_channel() {
     run(&mut m, 20);
     m.run_dsps();
     assert!(m.bus.io.dsp.audio.usb.received.is_empty());
+}
+
+/// A filter in the snare of 2-15 once lost a step, grew without end and came out at 11, where a TR-8S gives 0.13.
+#[test]
+fn the_snare_of_2_15_is_not_too_loud() {
+    let Some(mut m) = usb_audio(14) else { return };
+    separate_usb_channels(&mut m);
+    m.value(0x03, 255); // SD LEVEL
+    m.value(front::K_VOLUME, 255);
+    m.button(front::PTN_SELECT, true);
+    run(&mut m, 100);
+    tap(&mut m, front::STEP + 1);
+    m.button(front::PTN_SELECT, false);
+    run(&mut m, 100);
+    tap(&mut m, front::STEP + 14);
+    run(&mut m, 500);
+    m.usb_send(0, &[0x99, 38, 127]);
+    let (hit, _) = usb_peaks(&mut m, 300);
+    assert!((0.05..1.0).contains(&hit[3]), "{hit:?}");
 }
 
 #[test]

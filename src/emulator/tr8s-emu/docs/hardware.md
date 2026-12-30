@@ -249,6 +249,7 @@ see [known issues](known-issues.md#the-firmware-reports-verifydrprog-errors-at-e
 | Envelopes: 16 bytes each from `0x414A0000 + n * 0x100000`; ramps and timers end in event 8 + n | confirmed |
 | Ramp times by code | **guess**: measured on a SYSTEM-1, not here |
 | In a multiply with no second product, bit 3 of the first operand word keeps the first product | likely |
+| Two multiplies in one instruction both write, also when they have a second product (class `0x080`) | confirmed by the SD of 2-15 |
 | The main stereo pair is bank 3 `0x6080`/`0x6081`, written by DSP5 | likely |
 
 ### DSPM, the seventh DSP
@@ -272,10 +273,6 @@ Tasks and unfamiliar programs are not carried out, but `Dsp::dspm` counts and fl
 2. **Two transfers** on DSP5 are skipped, as their meaning isn't known. The report of `tr8s boot --wav` names them.
 3. **Level.** Each drum's USB channel on a TR-8S is a third of what DSP5 holds after the kit's gain, for nearly every drum
    compared (**confirmed**). The gain of the analog outputs isn't known.
-4. **An unstable filter.** The one at DSP0 `6482` (`5482`, `7482` and DSP2 `5482` are copies) grows until its sums overflow, in
-   patterns 1-03, 1-07, 2-14 and 2-15. In 2-15 a coefficient is −2.17, and no such filter is stable beyond ±2, so we
-   probably misread how it is worked out (**likely**). Only 2-15 is known to let it be heard: its SD peaks at 11 where a
-   TR-8S's peaks at 0.12.
 
 ## Recordings
 
@@ -365,11 +362,16 @@ was out of range.
 - Unit B is as measured on those: shifts and bit operations wrap around. What its additions do is not known, and we let them
   pass 512. In the five patterns looked at, they never did.
 - The recordings of a TR-8S can't tell which is right. In 19 patterns whose sums overflow, all 14 USB channels are the same
-  either way. The exception is 2-15, whose SD is wrong both ways: see [Where the sound stops](#where-the-sound-stops).
+  either way.
 - [Live sound](#live-sound-differs-from-the-exact-rendering) gains from it. Without rounding, a level that dies away never
   reaches 0, and its logarithm falls below −512. Wrapped around, that made the live BD of 3-15 differ from the exact one by
   30% of its level; stopping, by 0.005%.
 
+- **Two multiplies with second products**, class `0x080`: both write (**confirmed**). roland-plugout-reveng measured that neither
+  does on a SYSTEM-8 or SYSTEM-1. The state-variable filter at DSP0 `6456` to `64c8` steps its band-pass with one. Left out, the
+  filter grew until its sums overflowed, and the SD of 2-15 peaked at 11; carried out, it peaks at 0.135, and a TR-8S's at 0.130.
+  Its coefficient of −2.17 is damping, and may well be beyond ±2. Only the form whose second product is a plain
+  register has been seen. Test: `the_snare_of_2_15_is_not_too_loud`.
 - **Noise**, unit B `e`, bits 7–6 `11`, mode 3: one step of a register of 29 bits, held as −1 to 1 with the top bit as the
   sign. It moves right, and when a one falls out it is XORed with the top 29 bits of the CRC-32 polynomial,
   `0xEDB88320 >> 3`. The polynomial's top bits and the sign are **confirmed**: spectra match a TR-8S's from 2 to 35 kHz
