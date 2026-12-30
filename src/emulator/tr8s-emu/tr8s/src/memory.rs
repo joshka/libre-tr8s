@@ -171,6 +171,12 @@ pub fn replace(path: &Path, bytes: &[u8]) -> io::Result<()> {
         f.sync_all()?;
         std::fs::rename(&part, path)
     });
+    // The new name too, or a power cut could still bring back the old file. The file is whole either way, so
+    // a system that can't do this is no failure.
+    if written.is_ok() && let Some(dir) = path.parent() {
+        let dir = if dir.as_os_str().is_empty() { Path::new(".") } else { dir };
+        let _ = std::fs::File::open(dir).and_then(|d| d.sync_all());
+    }
     if written.is_err() {
         let _ = std::fs::remove_file(&part);
     }
