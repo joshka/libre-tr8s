@@ -35,7 +35,8 @@ Some tests with the dumps expect what was in one particular TR-8S: its kits, and
 fail though nothing is wrong. The tests of the empty memory need only the main image.
 
 Slow tests are marked `#[ignore]` with the reason. Backup and restore is one:
-`cargo test --release backup -- --ignored`.
+`cargo test --release backup -- --ignored`. The app has one that quits during a Restore:
+`cargo test --release restore -- --ignored`.
 
 `tests/firmware.rs` boots the firmware and checks what a person would notice: the screen, lights, MIDI and sound. Its helpers
 `machine`, `run`, `tap` and `screen` make a new one short:

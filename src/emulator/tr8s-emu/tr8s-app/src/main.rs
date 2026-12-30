@@ -1430,6 +1430,23 @@ fn window(app: App, min_height: f32) -> Window<App> {
         .on_open_files(|s: &mut App, files, _| s.take_files(files))
 }
 
+/// `kill`, Ctrl-C and a closed terminal quit like the menu does, so that everything is saved. The second one
+/// ends the app at once.
+fn quit_on_signals(app: AppHandle<App>) {
+    use signal_hook::{consts::{SIGHUP, SIGINT, SIGTERM}, iterator::Signals, low_level::emulate_default_handler};
+    // Without this they end the app at once, as they do by default.
+    let Ok(mut signals) = Signals::new([SIGHUP, SIGINT, SIGTERM]) else { return };
+    std::thread::spawn(move || {
+        let mut signals = signals.forever();
+        if signals.next().is_some() {
+            app.quit();
+        }
+        if let Some(signal) = signals.next() {
+            let _ = emulate_default_handler(signal);
+        }
+    });
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     if std::env::args().any(|a| a == "--help" || a == "-h") {
         println!("{USAGE}");
@@ -1485,6 +1502,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     let handle = app.handle.clone();
     let window = window(app, min_height);
+    quit_on_signals(window.handle());
     let _ = handle.set(window.handle());
     menus(Menu::default()).into_iter().fold(window, |w, item| w.menu_item(item)).run();
     Ok(())

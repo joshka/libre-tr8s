@@ -155,7 +155,7 @@ WAV files of 8 to 32 bits and any usual rate work. A `--replay` of a run with li
 ### Saving
 
 As on the device, an edit lasts only once you store it with WRITE: Pattern, Kit or System (the UTILITY
-settings). About half a second after the firmware has written to its flash, the app saves what changed in
+settings). As soon as the firmware has finished writing to its flash, the app saves what changed in
 `~/Library/Application Support/TR-8S Emulator`, and it saves the rest when it quits or restarts. Imported
 samples are kept too. The inspector shows how it stands under “Your changes”.
 
@@ -169,8 +169,12 @@ samples are kept too. The inspector shows how it stands under “Your changes”
 - When a second copy of the app has the same memory open, only the first one saves, and the other says so.
 - `--no-save` starts from the dumps and keeps nothing.
 
-If the app is killed or the Mac loses power, what was stored in the last half second or so can be lost. Quitting
-in the middle of a long Restore leaves it half done, as switching the device off would.
+Quitting in the middle of a store, an Import or a Restore finishes it first. For a Restore that can take some 15
+seconds, in which the window doesn't respond. `kill` and Ctrl-C do the same as quitting; a second one ends the
+app at once.
+
+If the app is force quit or crashes, or the Mac loses power, a store that finished about a tenth of a second
+before can be lost, and so is a job still under way. You then have the memory from before it, never half of it.
 
 On the command line nothing is kept unless you ask. `--memory FILE` goes on from that file if it exists, and
 saves to it at the end; the app's files work too, with the same `--flash`. `--flash-save FILE` writes the
