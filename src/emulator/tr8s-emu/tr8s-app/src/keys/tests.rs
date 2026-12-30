@@ -724,7 +724,7 @@ fn the_labels_stay_off_once_turned_off() {
     let dir = std::env::temp_dir().join(format!("tr8s-app-labels-{}", std::process::id()));
     let mut app = App::new();
     app.folder = Some(dir.clone());
-    let off = |app: &App| app.labels_file().unwrap().exists();
+    let off = |app: &App| app.remembers(crate::LABELS_OFF);
     app.labels = true;
     app.toggle_labels();
     assert!(off(&app) && app.message.is_none());

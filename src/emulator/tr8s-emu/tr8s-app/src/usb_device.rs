@@ -81,6 +81,12 @@ fn find() -> Option<u32> {
     (err == 0 && device != 0).then_some(device)
 }
 
+/// Whether the device is there to play into.
+pub fn installed() -> bool {
+    // Tests have the pretended one.
+    cfg!(test) || find().is_some()
+}
+
 impl UsbDevice {
     pub fn open(render: Render) -> Result<UsbDevice, String> {
         let device = find().ok_or("its audio device isn't installed. Run “make install” in the emulator's usb-device folder")?;

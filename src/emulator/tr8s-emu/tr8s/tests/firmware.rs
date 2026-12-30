@@ -301,6 +301,29 @@ fn each_drum_has_its_own_usb_channel() {
 }
 
 #[test]
+fn separate_usb_channels_stay_after_write_and_switching_off() {
+    let Some(mut m) = machine(true) else { return };
+    let mut memory = Memory::new([0; 32], sum_of(local(FLASH).as_deref()));
+    run(&mut m, 4000);
+    assert!(m.usb_audio_is_assign());
+    tap(&mut m, front::UTILITY);
+    find(&mut m, "USB Audio");
+    tap(&mut m, front::ENTER);
+    find(&mut m, "INDIV");
+    tap(&mut m, front::ENTER);
+    assert!(!m.usb_audio_is_assign());
+    memory.collect(&mut m);
+    // Without WRITE it is lost, as other settings are.
+    let mut unsaved = again(&memory);
+    assert!(unsaved.usb_audio_is_assign());
+    write(&mut m, "System");
+    assert!(memory.collect(&mut m));
+    let mut m = again(&memory);
+    assert!(!m.usb_audio_is_assign());
+    assert_eq!(usb_sources(&mut m), std::array::from_fn(|n| 124 + n as u32));
+}
+
+#[test]
 fn what_the_computer_plays_comes_out_of_the_jacks() {
     for channels in [14, 2] {
         let Some(mut m) = usb_audio(channels) else { return };
