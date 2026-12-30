@@ -150,6 +150,7 @@ DSPM, a seventh DSP, is loaded and checked but not run, because v3.00 gives it n
 | `engine.rs` | The firmware thread, its commands and what it publishes |
 | `panel.rs`, `lcd.rs`, `theme.rs` | The front panel |
 | `inspector.rs` | Diagnostics |
+| `settings.rs` | The Settings window, and what the app remembers |
 | `live.rs`, `sound.rs` | Live sound, and playing back a recording |
 | `keeper.rs` | Keeps what the firmware saves, for the next run |
 | `midi.rs`, `input.rs` | The MIDI IN port, and the Mac's sound input for EXT IN |

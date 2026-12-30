@@ -14,6 +14,7 @@ mod report;
 mod midi;
 mod panel;
 mod recent;
+mod settings;
 mod sound;
 mod usb_device;
 mod theme;
@@ -23,8 +24,9 @@ use input::{Listening, Plug};
 use keeper::Keeper;
 use live::To;
 use recent::{Kind, Recent};
+use settings::{ALSO, LABELS_OFF, USB_SOUND};
 use engine::{Command, Details, Engine, FLASH_SIZE, Frame, Media, Runner, Slot, Take};
-use rune::{App as Window, AppHandle, AppSpec, Color, Cx, El, FileDialogError, FileDialogOptions, Key, KeyEvent, MenuItem, Mods, Titlebar, Tx, Waker, col, el, row};
+use rune::{App as Window, AppHandle, AppSpec, CloseResponse, Color, Cx, El, FileDialogError, FileDialogOptions, Key, KeyEvent, MenuItem, Mods, Titlebar, Tx, Waker, col, el, row};
 use std::cell::{Cell, OnceCell};
 use std::rc::Rc;
 use std::path::{Path, PathBuf};
@@ -37,9 +39,6 @@ use tr8s_emu::card::{self, Card};
 use tr8s_emu::front;
 use tr8s_emu::memory::{self, Memory};
 
-/// The app's own settings: files that are there while these are so.
-const LABELS_OFF: &str = "key labels off";
-const USB_SOUND: &str = "sound to USB";
 const MIX_ONLY: &str = "USB has the drums only in the mix, on channels 1 and 2. For a channel each, set USB Audio in UTILITY to INDIV, and store that with WRITE, System.";
 const TOOLBAR: f32 = 52.0;
 /// Megabytes. The firmware formats it as FAT16, and as a file it takes only the space that's used.
@@ -151,9 +150,10 @@ pub struct App {
     message: Option<(String, Instant)>,
     waker: Option<Waker>,
     handle: Rc<OnceCell<AppHandle<App>>>,
+    settings: settings::Settings,
     /// Whether to play what the DSPs make.
     sound: bool,
-    /// Whether to play made-up sounds for recordings the sample dump lacks.
+    /// Whether to play made-up sounds for recordings the sample dump lacks, from the next start of the machine.
     stand_ins: bool,
     /// Whether the USB cable is in. The computer on it is simulated, and joined to the Mac's MIDI.
     usb: bool,
@@ -210,6 +210,7 @@ impl App {
             message: None,
             waker: None,
             handle: Default::default(),
+            settings: Default::default(),
             sound: true,
             stand_ins: true,
             usb: false,
@@ -555,14 +556,19 @@ impl App {
     fn toggle_also(&mut self) {
         self.also = !self.also;
         self.send(Command::Also(self.also));
+        self.remember(ALSO, self.also);
         if self.also {
             self.say("The mix plays here too. If your music program monitors these channels, you will hear it twice.");
         }
     }
 
     fn toggle_usb_sound(&mut self) {
-        self.usb_sound = !self.usb_sound;
         self.sound = true;
+        self.send_sound_to_usb(!self.usb_sound);
+    }
+
+    fn send_sound_to_usb(&mut self, on: bool) {
+        self.usb_sound = on;
         if self.usb_sound && !self.usb {
             self.usb = true;
             self.send(Command::Usb(true));
@@ -652,9 +658,14 @@ impl App {
         true
     }
 
+    /// Whether the machine that runs has them, which Settings may have changed for the next one.
+    fn stand_ins_now(&self) -> bool {
+        self.run.as_ref().map_or(self.stand_ins, |r| r.media.stand_ins)
+    }
+
     /// Takes a restart, as the firmware lists its recordings only as it starts.
     fn toggle_stand_ins(&mut self) {
-        self.stand_ins = !self.stand_ins;
+        self.set_stand_ins(!self.stand_ins_now());
         self.restart();
     }
 
@@ -690,7 +701,7 @@ impl App {
             paused: self.frame.paused,
             inspecting: self.inspecting,
             sound: self.sound,
-            stand_ins: self.stand_ins,
+            stand_ins: self.stand_ins_now(),
             usb: self.usb,
             usb_sound: self.usb_sound,
             also: self.also,
@@ -727,6 +738,16 @@ impl App {
         let opened = guide(path).map_err(|e| e.to_string()).and_then(|p| tx.open_path(p).map_err(|e| e.to_string()));
         if let Err(e) = opened {
             self.say(format!("Can't open the guide: {e}"));
+        }
+    }
+
+    /// Shows where the app keeps things in Finder.
+    fn show_folder(&mut self, tx: &mut Tx) {
+        let Some(folder) = &self.folder else { return };
+        // Nothing has been saved before the first time.
+        let shown = std::fs::create_dir_all(folder).map_err(|e| e.to_string()).and_then(|()| tx.open_path(folder).map_err(|e| e.to_string()));
+        if let Err(e) = shown {
+            self.say(format!("Can't show the folder: {e}"));
         }
     }
 
@@ -1017,6 +1038,8 @@ fn menus(state: Menu) -> Vec<MenuItem<App>> {
         item.id(format!("panel-{id}")).menu("Panel").enabled(running).key_equivalent(key(shortcut))
     };
     vec![
+        // Without a menu's name it goes in the app's own.
+        MenuItem::new("Settings…", |s: &mut App, tx| s.open_settings(tx)).id("settings").key_equivalent(key("cmd+,")),
         MenuItem::new("Open…", |_: &mut App, tx| open_dialog(tx)).id("open").menu("File").key_equivalent(key("cmd+o")),
         MenuItem::submenu("Open Recent", recent).id("recent").menu("File").enabled(!state.recent.is_empty()),
         MenuItem::new("Firmware, Kits and Samples…", |s: &mut App, _| s.toggle_form()).id("files").menu("File").enabled(running).key_equivalent(key("cmd+shift+o")),
@@ -1212,12 +1235,7 @@ fn view(app: &App, cx: &mut Cx<App>) -> El {
     app.size.set((cx.window_width(), cx.window_height()));
     // Clicking a control must not move Space away from START / STOP.
     cx.keyboard_focus_only();
-    let dark = match std::env::var("TR8S_APPEARANCE").as_deref() {
-        Ok("dark") => true,
-        Ok("light") => false,
-        _ => cx.system_dark(),
-    };
-    let ui = Ui::new(dark);
+    let ui = Ui::new(app.dark(cx.system_dark()));
     let height = cx.window_height() - TOOLBAR - 1.0;
     let body = if !app.choosing() {
         let side = if app.inspecting { inspector::WIDTH + 1.0 } else { 0.0 };
@@ -1308,6 +1326,8 @@ const SCENES: &[Scene] = &[
         still(s, &[], 5000);
         s.toggle_form();
     }),
+    // With `--window settings`.
+    ("settings", |s| rune::scene_window(s.settings_window())),
     ("start", |s| {
         s.run = None;
         s.form = Default::default();
@@ -1420,6 +1440,7 @@ fn window(app: App, min_height: f32) -> Window<App> {
         scenes: SCENES,
         setup: Some(|s: &mut App, waker| {
             s.waker = Some(waker);
+            s.apply_scheme();
             // Runs started before there was a window had nothing to wake.
             if s.run.as_ref().is_some_and(|r| !r.still) {
                 s.restart();
@@ -1428,6 +1449,11 @@ fn window(app: App, min_height: f32) -> Window<App> {
         ..AppSpec::without_init("TR-8S", (1320.0, 850.0), view)
     };
     Window::new(spec).with_state(app).titlebar(Titlebar::new(TOOLBAR)).on_key_up_capture(key_up).on_modifiers(modifiers).on_quit(|s: &mut App, _: &mut Tx| s.close())
+        // Otherwise the app would go on for as long as Settings is open.
+        .on_close_request(|_: &mut App, tx: &mut Tx| {
+            tx.quit();
+            CloseResponse::Close
+        })
         // From Finder, or dropped on the Dock icon.
         .on_open_files(|s: &mut App, files, _| s.take_files(files))
 }
@@ -1466,7 +1492,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let arguments = arguments(args);
     let read = |p: &PathBuf| std::fs::read(p).map(Arc::new).map_err(|e| format!("{}: {e}", p.display()));
     let mut app = App::new();
-    app.sound = !picture;
     app.flash = arguments.flash.as_ref().map(read).transpose()?;
     app.nor = arguments.nor.as_ref().map(read).transpose()?;
     app.originals.extend(arguments.flash.iter().chain(&arguments.nor).cloned());
@@ -1476,9 +1501,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if !arguments.no_save && !std::env::args().any(|a| a == "--snap") {
         app.folder = keeper::folder();
     }
-    // Shown until someone turns them off.
-    app.labels = !picture && !app.remembers(LABELS_OFF);
-    app.usb_sound = app.remembers(USB_SOUND);
+    app.read_settings();
+    if picture {
+        (app.sound, app.labels) = (false, false);
+    }
     if app.flash.as_ref().is_some_and(|f| f.len() != FLASH_SIZE) {
         return Err(format!("--flash: a boot flash dump is {FLASH_SIZE} bytes").into());
     }
@@ -1489,7 +1515,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if let Some(path) = arguments.ext_in {
         app.plug = Some(Plug::file(&path).map_err(|e| format!("--ext-in {}: {e}", path.display()))?);
     }
-    app.usb = arguments.usb || app.usb_sound;
+    app.usb |= arguments.usb;
     let image = arguments.image;
     app.read_recent();
     // With room for the keys' hints, as they can be turned on at any size.

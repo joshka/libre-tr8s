@@ -107,7 +107,7 @@ fault](docs/developing.md#finding-a-fault) says how to use one.
 | Panel processor | modelled |
 | Trigger outputs | TRIGGER OUT modelled as the pin that drives it; ASSIGN OUT pulses made by the DSPs |
 | Registers without a model | store what is written; the inspector lists them |
-| Recordings (909 cymbals, samples) | played from the sample flash dump and checked against a TR-8S. Where a dump ends, made-up stand-ins play, with the real length, loop and rate but not Roland's sound; the inspector counts them and the Device menu turns them off (`--stand-ins` turns them on for `tr8s boot`) |
+| Recordings (909 cymbals, samples) | played from the sample flash dump and checked against a TR-8S. Where a dump ends, made-up stand-ins play, with the real length, loop and rate but not Roland's sound; the inspector counts them and the Device menu or Settings turns them off (`--stand-ins` turns them on for `tr8s boot`) |
 | Reverb, delay | made by the DSPs, with the delay memory they use |
 | DSPM, a seventh DSP | loaded and checked, not run: its program does nothing and v3.00 gives it no tasks in normal use (likely). The inspector says so if anything does |
 | MIDI in | the socket is modelled at MIDI's real rate; the firmware does the rest |

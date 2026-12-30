@@ -6,7 +6,8 @@ A Mac app that runs the v3.00 firmware and shows a working TR-8S front panel, wi
 ## Start it
 
 You need Rust and the local firmware files, as in [the emulator guide](../README.md#start), which has the
-command to copy. **It plays through the Mac's speakers from the start**; ⇧⌘M turns that off.
+command to copy. **It plays through the Mac's speakers from the start**; ⇧⌘M turns that off, and
+[Settings](#settings) can have it start silent.
 
 For an app with an icon that starts from the Dock, Finder or Spotlight, run `make install` in this folder. It
 builds `TR-8S Emulator.app` and puts it in `~/Applications`. The first time, it asks for three
@@ -39,6 +40,23 @@ The emulator guide explains each part: [keyboard](../README.md#keyboard), [MIDI]
 [EXT IN](../README.md#ext-in), [saving](../README.md#saving), [SD cards](../README.md#sd-card), [USB](../README.md#usb),
 [sound to and from a music program](../docs/usb-sound.md) and [usbdiag](../README.md#usbdiag).
 
+## Settings
+
+TR-8S Emulator > Settings… (⌘,) has what the app remembers for the next start. The menus and the toolbar change the same
+things, except what happens as the app starts.
+
+| Setting | What it does |
+| --- | --- |
+| Appearance | Follows the system, or stays light or dark |
+| Show keys on the panel | As ⌘K does |
+| Play sound when the app starts | Off starts it silent |
+| Play through | This Mac, or the [USB audio device](../README.md#live-usb-audio) once that is installed |
+| Also play on this Mac | While sound goes to USB |
+| Stand-in samples | Made-up sounds for recordings that the sample dump lacks. A change waits for the next restart |
+| Connect USB when the app starts | As `--usb` does |
+
+With `--no-save` it starts with the usual settings, and changes last until you quit.
+
 ## Options
 
 ```sh
@@ -63,6 +81,7 @@ An unknown option is ignored without a message.
 | --- | --- |
 | `~/Library/Application Support/TR-8S Emulator` | What you stored with WRITE, and imported samples ([details](../README.md#saving)) |
 | `last opened` and `recent files` in that folder | Which files to start with next time, and those under File > Open Recent |
+| Small empty files in that folder, such as `key labels off` | [Settings](#settings) that aren't the usual ones |
 | `~/Library/Logs/TR-8S Emulator.log` | Every run with its controls and how live sound kept up, which `tr8s boot --replay` can [repeat](../docs/developing.md#finding-a-fault) |
 
 It never changes the firmware, dump or card files you give it.
