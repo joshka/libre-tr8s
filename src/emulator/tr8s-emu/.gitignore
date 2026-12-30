@@ -7,5 +7,6 @@
 *.tr8s
 
 target/
+/work/
 build/
 .DS_Store

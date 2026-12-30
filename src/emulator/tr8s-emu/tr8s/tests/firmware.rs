@@ -1300,6 +1300,41 @@ fn live_sound_gets_rougher_but_never_later() {
     }
 }
 
+/// `run` leaves out turns of loops that wait (`skip.rs`), and `run_traced` doesn't.
+#[test]
+fn skipped_waiting_changes_nothing() {
+    let (Some(mut a), Some(mut b)) = (machine(true), machine(true)) else { return };
+    let mut both = |ms: u64, what: &str, act: &dyn Fn(&mut Machine)| {
+        act(&mut a);
+        act(&mut b);
+        run(&mut a, ms);
+        b.run_traced(ms * b.hz() / 1000, |_, _| ());
+        assert_eq!((a.now, a.bus.io.leds.pwm), (b.now, b.bus.io.leds.pwm), "{what}");
+        for (a, b) in a.cpu.iter().zip(&b.cpu) {
+            assert_eq!((a.pc, a.r, a.cycles, [a.n, a.z, a.c, a.v]), (b.pc, b.r, b.cycles, [b.n, b.z, b.c, b.v]), "{what}");
+        }
+        for (name, start, size) in tr8s_emu::bus::RAM {
+            assert!(a.bus.slice(start, size as usize) == b.bus.slice(start, size as usize), "{name} differs after {what}");
+        }
+        assert!(a.bus.io.qspi.flash.data == b.bus.io.qspi.flash.data, "flash differs after {what}");
+    };
+    // In pieces, to say where they part.
+    (0..45).for_each(|_| both(100, "starting", &|_| ()));
+    let mut press = |button: u8, what: &str| {
+        both(50, what, &|m| m.button(button, true));
+        both(150, what, &|m| m.button(button, false));
+    };
+    press(front::START, "START");
+    (1..4).for_each(|n| press(front::STEP + n, "a pattern change"));
+    press(front::KIT, "KIT");
+    press(front::WRITE, "WRITE");
+    (0..4).for_each(|_| press(front::ENTER, "ENTER"));
+    (0..12).for_each(|n| both(53, "a kit change", &|m| m.encoder(0, n % 3 - 1)));
+    let skipped = a.cpu[0].skipped + a.cpu[1].skipped;
+    assert!(skipped > 10_000, "it left out only {skipped} turns");
+    assert_eq!([b.cpu[0].skipped, b.cpu[1].skipped], [0; 2]);
+}
+
 /// STOP leaves less to hear when samples were left out, and nothing else changes the level.
 #[test]
 fn a_tail_fades_only_after_stop_and_only_if_samples_are_missing() {

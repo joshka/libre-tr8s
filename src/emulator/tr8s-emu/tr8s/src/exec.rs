@@ -244,6 +244,12 @@ impl Cpu {
             MovPc => self.jump(r!(rm)),
             AddPc => self.jump(r!(15).wrapping_add(r!(rm))),
 
+            LdrWait => {
+                self.skip(bus, i);
+                let a = self.address(i);
+                let v = self.read32(bus, a);
+                self.loaded(bus, i, v)
+            }
             LdrI => { let a = self.address(i); let v = self.read32(bus, a); self.loaded(bus, i, v) }
             LdrhI => { let a = self.address(i); r!(rd) = self.read16(bus, a) }
             LdrbI => { let a = self.address(i); r!(rd) = self.read8(bus, a) }
