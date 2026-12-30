@@ -2,7 +2,7 @@
 //! that is there while the choice isn't the usual one.
 
 use crate::theme::*;
-use crate::{App, files, usb_device};
+use crate::{App, agents, files, usb_device};
 use rune::{Color, ColorScheme, Cx, El, Key, KeyEvent, SharedWindowSpec, Titlebar, Tx, WindowOptions, col, el, row};
 
 pub const LABELS_OFF: &str = "key labels off";
@@ -34,6 +34,8 @@ pub struct Settings {
     pub scheme: ColorScheme,
     pub start_silent: bool,
     pub start_usb: bool,
+    /// Whether to let agents in once there is a window.
+    pub start_agents: bool,
     /// Whether the USB audio device was there when the window opened. Asking takes too long for every frame.
     usb_device: bool,
 }
@@ -47,6 +49,7 @@ impl App {
         self.stand_ins = !self.remembers(NO_STAND_INS);
         self.settings.start_silent = self.remembers(START_SILENT);
         self.settings.start_usb = self.remembers(START_USB);
+        self.settings.start_agents = self.remembers(agents::ALLOWED);
         self.sound = !self.settings.start_silent;
         self.usb = self.settings.start_usb || self.usb_sound;
         self.settings.scheme = match () {
@@ -85,7 +88,7 @@ impl App {
         self.settings.tab = tab;
     }
 
-    fn set_scheme(&mut self, scheme: ColorScheme) {
+    pub fn set_scheme(&mut self, scheme: ColorScheme) {
         self.settings.scheme = scheme;
         self.remember(LIGHT, scheme == ColorScheme::Light);
         self.remember(DARK, scheme == ColorScheme::Dark);
@@ -109,12 +112,12 @@ impl App {
         }
     }
 
-    fn set_start_silent(&mut self, on: bool) {
+    pub fn set_start_silent(&mut self, on: bool) {
         self.settings.start_silent = on;
         self.remember(START_SILENT, on);
     }
 
-    fn set_start_usb(&mut self, on: bool) {
+    pub fn set_start_usb(&mut self, on: bool) {
         self.settings.start_usb = on;
         self.remember(START_USB, on);
     }
@@ -182,7 +185,29 @@ fn general(app: &App, ui: Ui) -> El {
         ),
         None => line(ui, "Nothing is kept", "Saving is off (--no-save), so these settings last until you quit.", None),
     };
-    page.child(group(ui, "Saved on this Mac", vec![saved]))
+    page.child(group(ui, "Saved on this Mac", vec![saved])).child(group(ui, "Agents", agents(app, ui)))
+}
+
+fn agents(app: &App, ui: Ui) -> Vec<El> {
+    let on = app.agents.is_some();
+    let about = "Programs on this Mac such as Claude Code can then see and work everything here, open files and save new ones. They can't turn on the microphone.";
+    let mut lines = vec![switch(ui, "Let agents use the emulator", about, on, true, App::set_agents)];
+    if on {
+        let here = match app.agents.as_ref().map_or(0, agents::Server::connected) {
+            0 => "None is connected now.".to_string(),
+            1 => "One is connected now.".into(),
+            n => format!("{n} are connected now."),
+        };
+        let copy = |name: &'static str, program: &'static str| {
+            button(ui, name, false, move |s: &mut App, tx| {
+                tx.copy(agents::setup(program));
+                s.say("Copied. Run it once in a terminal, then start a new session there.");
+            })
+        };
+        let buttons = row().gap(8.0).child(copy("Claude Code", "claude")).child(copy("Codex", "codex"));
+        lines.push(line(ui, "Copy the command that adds it", &here, Some(buttons)));
+    }
+    lines
 }
 
 /// The same choices as the form in the main window. They wait for a restart, which would lose edits.

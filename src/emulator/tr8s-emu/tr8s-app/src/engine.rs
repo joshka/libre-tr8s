@@ -11,6 +11,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tr8s_emu::{card, front};
 use tr8s_emu::dsp::usb::TO_COMPUTER;
+use tr8s_emu::bus::RAM;
 use tr8s_emu::mac::UsbPorts;
 use tr8s_emu::io::triggers::{JACKS, Pulse};
 use tr8s_emu::machine::{Machine, V300_SHA256, flash_for};
@@ -46,6 +47,10 @@ pub enum Command {
     Also(bool),
     /// Keep what is heard, or stop and hand it over.
     Record(bool),
+    /// Read this much of the memory: `ram`, `boot_flash` or `sample_flash`.
+    Look { space: String, at: u32, length: usize, reply: Sender<Result<Vec<u8>, String>> },
+    /// Write to RAM, and answer with nothing.
+    Poke { at: u32, bytes: Vec<u8>, reply: Sender<Result<Vec<u8>, String>> },
 }
 
 /// A card and what to call it: a path, or `blank:MB`.
@@ -70,6 +75,13 @@ impl Slot {
 
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// Devices are left alone: reading some of their registers changes them.
+fn in_ram(at: u32, length: usize) -> Result<(), String> {
+    let end = u64::from(at) + length as u64;
+    let inside = RAM.iter().any(|&(_, base, size)| at >= base && end <= u64::from(base) + u64::from(size));
+    if inside { Ok(()) } else { Err(format!("{at:#010x} and the {length} bytes from there aren't all in RAM.")) }
 }
 
 /// A size to read, in the units of 1024 that card images come in.
@@ -417,9 +429,33 @@ impl Runner {
                 self.live = None;
                 self.m.bus.io.dsp.audio.on = false;
             }
+            // Nobody may be waiting for the answer any more.
+            Command::Look { space, at, length, reply } => drop(reply.send(self.look(&space, at, length))),
+            Command::Poke { at, bytes, reply } => {
+                let there = in_ram(at, bytes.len());
+                if there.is_ok() {
+                    (at..).zip(&bytes).for_each(|(at, &b)| self.m.bus.write8(at, b));
+                    self.note(|| format!("poke:{at:08x}:{}", hex(&bytes)));
+                }
+                let _ = reply.send(there.map(|()| vec![]));
+            }
             Command::Record(true) => self.recording = Some(vec![]),
             Command::Record(false) => self.take = self.recording.take().map(Arc::new).or(self.take.take()),
         }
+    }
+
+    fn look(&mut self, space: &str, at: u32, length: usize) -> Result<Vec<u8>, String> {
+        let io = &self.m.bus.io;
+        let flash = match space {
+            "boot_flash" => &io.qspi.flash.data,
+            "sample_flash" => &io.nor.data,
+            _ => {
+                in_ram(at, length)?;
+                return Ok((at..).take(length).map(|at| self.m.bus.read8(at)).collect());
+            }
+        };
+        let from = at as usize;
+        flash.get(from..from + length).map(<[u8]>::to_vec).ok_or(format!("That goes beyond the {} there are.", bytes(flash.len() as u64)))
     }
 
     /// Has the simulated computer use USB audio only while other programs may be listening or playing.

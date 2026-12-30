@@ -13,6 +13,7 @@ tr8s-emu = { path = "../tr8s" }
 rune = { git = "https://github.com/anomalyco/rune", rev = "fe9b5cfd5409a32d66958d3ecad4645197ae2c75", features = ["native-file-dialog"] }
 coremidi = "0.9.2"
 signal-hook = "0.4.6"
+serde_json = "1.0.157"
 
 # Keep the firmware running at full speed in debug builds.
 [profile.dev.package.tr8s-emu]

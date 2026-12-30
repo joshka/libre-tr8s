@@ -17,8 +17,17 @@ pub enum By {
     Pointer,
     /// The app itself, for a tap.
     Menu,
+    /// An agent, by its number. It isn't at the keyboard, so nothing but itself lets go for it.
+    Agent(u32),
     /// Stays down until let go on purpose.
     Latch,
+}
+
+impl By {
+    /// Whether it holds on when the window loses the keyboard.
+    fn stays(self) -> bool {
+        matches!(self, By::Latch | By::Agent(_))
+    }
 }
 
 #[derive(Debug, Default)]
@@ -55,12 +64,12 @@ impl Hands {
 
     /// Whether anything is down that would stick if its release never came.
     pub fn fleeting(&self) -> bool {
-        self.holds.iter().any(|h| h.0 != By::Latch)
+        self.holds.iter().any(|h| !h.0.stays())
     }
 
-    /// For a machine that has only just started: nothing is down but the latches.
+    /// For a machine that has only just started: nothing is down but the latches and what agents hold.
     pub fn keep_latches(&mut self) {
-        self.holds.retain(|h| h.0 == By::Latch);
+        self.holds.retain(|h| h.0.stays());
         self.shift = false;
     }
 }
@@ -127,7 +136,7 @@ impl App {
     /// Lets go of whatever a key or the pointer holds.
     pub fn let_go(&mut self) {
         self.hands.shift = false;
-        self.change(|h| h.retain(|h| h.0 == By::Latch));
+        self.change(|h| h.retain(|h| h.0.stays()));
         if self.pad_down {
             self.pad(0);
         }
@@ -149,11 +158,24 @@ impl App {
         self.hands.held(id)
     }
 
+    /// Presses a button whatever the toolbar's lock is set to, which is meant for the user.
+    pub fn hold_by(&mut self, by: By, id: u8) {
+        self.change(|h| h.push((by, id)));
+    }
+
+    pub fn release_by(&mut self, by: By, id: u8) {
+        self.change(|h| h.retain(|h| *h != (by, id)));
+    }
+
+    pub fn drop_agents(&mut self) {
+        self.change(|h| h.retain(|h| !matches!(h.0, By::Agent(_))));
+    }
+
     pub fn press(&mut self, id: u8) {
         self.grab(By::Menu, id);
     }
 
     pub fn release(&mut self, id: u8) {
-        self.change(|h| h.retain(|h| *h != (By::Menu, id)));
+        self.release_by(By::Menu, id);
     }
 }

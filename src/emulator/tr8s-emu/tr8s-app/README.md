@@ -46,6 +46,7 @@ TR-8S Emulator > Settings… (⌘,) has what the app remembers for the next star
 
 | Setting | What it does |
 | --- | --- |
+| Let agents use the emulator | [Programs such as Claude Code](../docs/agents.md) can then work the app. Off unless you turn it on |
 | Appearance | Follows the system, or stays light or dark |
 | Show keys on the panel | As ⌘K does |
 | Play sound when the app starts | Off starts it silent |
@@ -71,6 +72,8 @@ cargo run --release -- [FIRMWARE] [options]
 | `--sd IMAGE` or `--sd blank:MB` | Start with an SD card in the slot |
 | `--ext-in FILE` | Loop a WAV file into EXT IN |
 | `--usb` | Start with USB connected |
+| `--agents` | Let [agents](../docs/agents.md) use the app, this time only |
+| `--mcp` | Not the app: what an agent's program starts to reach it. Has to come first |
 | `--no-save` | Start from the files as they are, and keep nothing |
 | `--help` | List these |
 
