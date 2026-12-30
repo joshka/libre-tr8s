@@ -9,6 +9,10 @@ publish = false
 [lib]
 name = "tr8s_emu"
 
+[[bin]]
+name = "tr8s"
+path = "src/main.rs"
+
 [dependencies]
 sha2 = "0.10"
 
