@@ -133,30 +133,45 @@ Live hardware capture mapped all currently identified buttons, encoders, faders,
 pressure-sensitive pad; the complete control-ID table and frame formats are in
 [Panel input map](panel-input-map.md).
 
-## What its peripherals say (inferred)
+## What its peripherals say
 
-A census of peripheral base addresses referenced by the sub-CPU image finds:
+The sub-CPU uses these peripherals (addresses are for v3.00): [observed]
 
-| Peripheral | Present |
-|---|---|
-| clock control and flash interface | yes (setup only) |
-| one serial port | yes: the link to the main processor |
-| one general timer | yes |
-| external-interrupt block | yes (edge-triggered inputs) |
-| analog-to-digital converter, DAC, I2C, SPI | **none found** |
-| audio peripheral | none |
+| Peripheral | Address | Used for |
+|---|---|---|
+| GPIO ports | `0x48000400`, `0x48000800`, `0x48000C00` | panel lines |
+| analog-to-digital converter | `0x50040000` | knobs, faders and the pressure pad |
+| serial port (USART1) | `0x40013800` | the link to the main processor |
+| timer (TIM1) | `0x40012C00` | set up at start-up |
+| low-power timer (LPTIM2) | `0x40009400` | set up at start-up |
+| external-interrupt block | `0x40010400` | edge-triggered inputs |
+| clock control, flash interface, power control | `0x40021000`, `0x40022000`, `0x40007000` | setup |
+| unique device ID | `0x1FFF7590` | read once |
 
-**Inferred role: panel switch scanner.** Edge-triggered digital inputs plus a timer for scanning
-or debouncing, reporting to the main processor over the serial link, fits buttons and encoders. It
-does not read analog knob values and it is not part of the sound path. If knobs are analog, the main
-processor or other hardware reads them.
+**The chip is probably an STM32L4.** [inferred] This combination of addresses, in particular the
+converter, the second low-power timer and the unique ID, fits that family. It does not fit the
+STM32F1, whose GPIO ports sit at `0x40010800` and up, or the STM32G0, whose GPIO ports sit at
+`0x50000000`. The exact part is unknown: nobody has read the marking on the chip.
+
+**It reads the analog controls.** [observed] The converter is set up at start-up (`0x08004D6E`) and
+read in two places:
+
+- `0x080043B4` steps through a list of inputs, one conversion each. The handler at `0x08003B24`
+  scales the 10-bit results to 8 bits for the `90` / `91` knob and fader frames.
+- `0x080037C0` reads one further input. Its handler (`0x08003EE8`) feeds the `A0`..`A3` pressure-pad
+  frames.
+
+**Role: panel controller.** It scans buttons, encoders, knobs, faders and the pressure pad, and
+reports them over the serial link. This matches the live capture in
+[Panel input map](panel-input-map.md). It is not part of the sound path.
+
+*Correction:* earlier versions of this page said that the sub-CPU has no analog-to-digital converter
+and does not read the knobs.
 
 ## Limits
 
-- This is a static census. A peripheral can be reached through a computed pointer, and general-
-  purpose IO bases do not show up as literals at all, so absence of a peripheral is not proof it
-  is unused.
-- The role is inferred from the peripheral mix, not traced through a data path. See
-  [Open questions](../open-questions.md).
+- A peripheral can be reached through a computed pointer, so a peripheral missing from the table is
+  not proof that it is unused.
+- The chip family is inferred from addresses, not from a chip marking.
 - Nothing here describes how to modify or reflash the sub-CPU, and the project documents no such
   procedure.
