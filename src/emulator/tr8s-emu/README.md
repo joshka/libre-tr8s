@@ -14,6 +14,7 @@ sounds, presets or keys are here.
 | [The `tr8s` command](docs/command-line.md) | Every option, control name and line of the report |
 | [How it works](docs/architecture.md) | The parts, timing, memory, sound, and what isn't real |
 | [Debugging and extending](docs/developing.md) | Tests, finding a fault, adding a device or instruction |
+| [Known issues](docs/known-issues.md) | What looks wrong, why, and whether it matters |
 | [Hardware notes](docs/hardware.md) | What we learned about the TR-8S itself |
 
 The app needs macOS. The `tr8s` command is developed on a Mac with Apple silicon, where the DSPs run as native code. Elsewhere
