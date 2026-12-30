@@ -20,9 +20,6 @@ struct Known {
     sum: u64,
 }
 
-/// Looks whether the lights are busy, and gives up after many turns. It is most of what core 0 does while the
-/// screen saver runs.
-const LIGHTS: Known = Known { turn: 18, size: 24, sum: 0x5e0b_43cb_df66_4bd5 };
 /// Copies the boot flash to RAM by the byte, sending one for each that it gets. For half a second at the start,
 /// and after storing something.
 const FLASH: Known = Known { turn: 0, size: 52, sum: 0xa794_046d_f0ee_3215 };
@@ -30,7 +27,9 @@ const FLASH: Known = Known { turn: 0, size: 52, sum: 0xa794_046d_f0ee_3215 };
 #[derive(Clone, Copy, PartialEq)]
 #[repr(u8)]
 enum Kind {
-    Lights = 1,
+    /// A wait for a flag that counts its turns and gives up after many. It is most of what core 0 does while the
+    /// screen saver runs and while a kit loads.
+    Patient = 1,
     Flash,
     Flag,
 }
@@ -51,8 +50,8 @@ pub fn kind(mem: &[u8], at: usize) -> u8 {
     let half = |a: usize| mem.get(a..a + 2).map_or(0, |b| u16::from_le_bytes([b[0], b[1]]));
     if is_flag(half(at), half(at + 2), half(at + 4)) {
         Kind::Flag as u8
-    } else if LIGHTS.is_at(mem, at) {
-        Kind::Lights as u8
+    } else if at >= 18 && is_patient(&std::array::from_fn(|i| half(at - 18 + 2 * i))) {
+        Kind::Patient as u8
     } else if FLASH.is_at(mem, at) {
         Kind::Flash as u8
     } else {
@@ -75,6 +74,19 @@ fn is_flag(load: u16, test: u16, branch: u16) -> bool {
     load >> 11 == 0b01101 && x != y && tests && branch >> 12 == 0xd && branch >> 8 & 15 < 14 && branch & 0xff == 0xfc
 }
 
+/// The 12 halfwords of a loop that starts with the tenth: a load of a word into `x`, `x == 0` to leave, then back to the
+/// first, which count a turn on the stack in `n` and go on to the load unless that passes `most`.
+fn is_patient(code: &[u16; 12]) -> bool {
+    let [take, add, put, compare, on, _, _, _, _, load, test, back] = *code;
+    let (n, most) = (take >> 8 & 7, compare >> 3 & 7);
+    let (x, y) = (load & 7, load >> 3 & 7);
+    let counts = take >> 11 == 0b10011 && put == take & !0x800 && (add == 0x3001 | n << 8 || add == 0x1c40 | n << 3 | n);
+    // BLT or BLE.
+    let limited = compare == 0x4280 | most << 3 | n && matches!(on, 0xdb03 | 0xdd03);
+    let waits = load >> 11 == 0b01101 && test == 0x2800 | x << 8 && back == 0xd1f3;
+    counts && limited && waits && ![x, n].iter().any(|r| [y, most].contains(r))
+}
+
 impl Cpu {
     /// At the first instruction of a turn, before it does anything. `cycles` counts it already.
     #[cold]
@@ -82,7 +94,7 @@ impl Cpu {
     pub(crate) fn skip(&mut self, bus: &mut Bus, i: &Insn) {
         // Cycles that a turn takes.
         let turn = match i.ra {
-            k if k == Kind::Lights as u8 => 8,
+            k if k == Kind::Patient as u8 => 8,
             k if k == Kind::Flash as u8 => 17,
             _ => 3,
         };
@@ -93,7 +105,7 @@ impl Cpu {
         let turns = left - 1;
         let flag = self.r[i.rn as usize].wrapping_add(i.imm);
         let skip = match i.ra {
-            k if k == Kind::Lights as u8 => self.count(bus, flag, turns),
+            k if k == Kind::Patient as u8 => self.count(bus, flag, turns),
             k if k == Kind::Flash as u8 => self.copy(bus, turns),
             // A device's register may change by being read, or with time. Serial status does neither: channels
             // only move on between slices, or when written to.
@@ -114,8 +126,9 @@ impl Cpu {
     }
 
     fn count(&mut self, bus: &mut Bus, flag: u32, turns: u64) -> bool {
-        let (counter, most) = (self.r[13], self.r[7] as i32);
-        if !bus.in_ram(flag) || !bus.in_ram(counter) || bus.read32(flag) == 0 {
+        let counter = self.r[13].wrapping_add(4 * (bus.read16(self.pc - 18) as u32 & 0xff));
+        let most = self.r[bus.read16(self.pc - 12) as usize >> 3 & 7] as i32;
+        if flag == counter || !bus.in_ram(flag) || !bus.in_ram(counter) || bus.read32(flag) == 0 {
             return false;
         }
         let count = bus.read32(counter) as i32;
@@ -173,6 +186,25 @@ mod tests {
             ("stores", [0x6053, 0x420b, 0xd0fc]),
         ] {
             assert!(!is_flag(a, b, c), "{why}");
+        }
+    }
+
+    #[test]
+    fn a_wait_that_gives_up_is_known_by_its_shape() {
+        // ldr r1,[sp,#8]; adds r1,#1; str r1,[sp,#8]; cmp r1,r4; ble; four others; ldr r2,[r5,#4]; cmp r2,#0; bne
+        let code = [0x9902, 0x3101, 0x9102, 0x42a1, 0xdd03, 0, 0, 0, 0, 0x686a, 0x2a00, 0xd1f3];
+        assert!(is_patient(&code));
+        for (why, at, half) in [
+            ("counts another word", 2, 0x9103),
+            ("counts by two", 1, 0x3102),
+            ("has no limit", 4, 0xe003),
+            ("goes on when the flag is clear", 11, 0xd0f3),
+            ("loads over the address", 9, 0x686d),
+            ("loads over the limit", 9, 0x686c),
+        ] {
+            let mut code = code;
+            code[at] = half;
+            assert!(!is_patient(&code), "{why}");
         }
     }
 }

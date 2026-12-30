@@ -11,6 +11,7 @@ mod exec;
 pub mod ext_in;
 mod live;
 mod player;
+mod side;
 pub mod usb;
 #[cfg(feature = "probe")]
 pub(crate) mod shadow;
@@ -21,6 +22,7 @@ use decode::{Op, raw, to_raw};
 use crew::Crew;
 use live::{Links, Round};
 use player::Player;
+use side::{Side, Words};
 use crate::io::triggers::Assign;
 use exec::{Core, DSPS, Outbox, Shared, quant};
 
@@ -57,7 +59,7 @@ const LAZY: u64 = SAMPLE_HZ / 1000;
 /// Ramp lengths in milliseconds by code, measured on a SYSTEM-1 to about 1%.
 const RAMP_MS: [u32; 16] = [4, 8, 12, 16, 20, 24, 28, 32, 36, 40, 48, 56, 64, 72, 80, 96];
 
-#[cfg_attr(feature = "probe", derive(Clone, Copy))]
+#[derive(Clone, Copy)]
 struct Running {
     /// Word index of the entry.
     at: usize,
@@ -86,8 +88,8 @@ pub struct Audio {
     /// Whether to run the programs. Off, the cluster is only memory, and far cheaper.
     pub on: bool,
     live: bool,
-    /// The share of samples to run while live, up to 1. At least one runs between any two writes, so
-    /// that the programs see every trigger.
+    /// The share of samples to run while live, up to 1. One always runs between writes at different samples,
+    /// so that the programs see every trigger.
     pub pace: f64,
     /// Until when every sample runs whatever the pace, because a note has just started.
     hurry: u64,
@@ -98,6 +100,10 @@ pub struct Audio {
     owed: f64,
     /// Samples run while live.
     ran: u64,
+    /// The samples of machine time to run next.
+    times: Vec<u64>,
+    /// The registers as the DSPs know them.
+    side: Side,
     links: Links,
     /// Threads that help while live.
     crew: Option<Crew>,
@@ -133,9 +139,11 @@ impl Audio {
 pub struct Dsp {
     pub audio: Box<Audio>,
     /// The window that the ARM cores see, from 0x41100000.
-    pub mem: Vec<u32>,
+    pub mem: Words,
     pub dspm: Dspm,
+    /// Ramps and timers under way, and the sample when the first is over.
     running: Vec<Running>,
+    due: u64,
     /// Event status words; reading then writing zero acknowledges one.
     events: [u32; EVENTS],
     /// Samples since power-on.
@@ -148,9 +156,9 @@ pub struct Dsp {
     pub log: Option<Vec<(u64, u32, u32)>>,
 }
 
-/// A stretch of samples during which the ARM cores write nothing.
+/// What a pair of DSPs needs of the registers for a sample.
 struct Batch<'a> {
-    mem: &'a [u32],
+    mem: &'a Words,
     running: &'a [Running],
 }
 
@@ -159,18 +167,17 @@ impl Batch<'_> {
     fn sample(&self, at: u64, n: usize, core: &mut Core, shared: &mut Shared) {
         shared.out.clear();
         for r in self.running.iter().filter(|r| !r.timer && r.dsp == n) {
-            let to = f32::from_bits(self.mem[r.at + 3]);
+            let to = f32::from_bits(self.mem.get(r.at + 3));
             let part = ((at - r.start.min(at)) as f32 / r.samples.max(1) as f32).min(1.0);
-            let id = (r.at - word(ENV_BASE + ((n as u32) << 20))) / 4;
-            core.params[id] = quant((r.from + (to - r.from) * part) as f64);
+            core.params[param(n, r.at)] = quant((r.from + (to - r.from) * part) as f64);
         }
         let control = word(CONTROL + (n as u32) * 0x1000);
-        if self.mem[control + 0x310 / 4] >> 28 != 3 {
+        if self.mem.get(control + 0x310 / 4) >> 28 != 3 {
             return;
         }
         let program = word(PROGRAM + ((n as u32) << 20));
-        let fetch = |h: usize| (self.mem[program + (h >> 1 & 0x3fff)] >> (16 * (!h & 1))) as u16;
-        core.sample(shared, &fetch, self.mem[control + 0x318 / 4]);
+        let fetch = |h: usize| (self.mem.get(program + (h >> 1 & 0x3fff)) >> (16 * (!h & 1))) as u16;
+        core.sample(shared, &fetch, self.mem.get(control + 0x318 / 4));
     }
 }
 
@@ -200,6 +207,89 @@ fn program_port_base(data: u32) -> Option<u32> {
         }
         _ => None,
     }
+}
+
+/// Writes 1 to 4 bytes through a DSP's port into the program at `base`. The word before the port's has said how many
+/// and where. Tells `changed` each halfword that is different now.
+fn patch(mem: &Words, base: u32, port: u32, v: u32, mut changed: impl FnMut(usize)) {
+    let command = mem.get(word(port) - 1);
+    // The +404 port takes a float immediate, +704 takes raw program bytes.
+    let v = if port & 0xfff == 0x404 { to_raw(f32::from_bits(v) as f64) } else { v };
+    for i in 0..(command >> 28).min(4) {
+        let at = (command + i) & 0xffff;
+        let (w, sh) = (word(base) + at as usize / 4, 24 - 8 * (at & 3));
+        let old = mem.get(w);
+        let new = old & !(0xff << sh) | (v >> (24 - 8 * i) & 0xff) << sh;
+        if new != old {
+            mem.set(w, new);
+            changed(at as usize / 2);
+        }
+    }
+}
+
+/// Where an address lands in the DSPs' own data memory: the DSP, its bank, the word there and the number
+/// format of that window.
+struct Place {
+    dsp: usize,
+    bank: u8,
+    at: usize,
+    view: u32,
+}
+
+impl Place {
+    fn of<'a>(&self, core: &'a mut Core) -> &'a mut f64 {
+        match self.bank {
+            0 => &mut core.bank0[self.at],
+            5 => &mut core.bank5[self.at],
+            _ => &mut core.params[self.at],
+        }
+    }
+}
+
+fn data_place(a: u32) -> Option<Place> {
+    let off = a - BASE;
+    if let 0x14000..0x2c000 = off {
+        let view = off >> 12 & 3;
+        return (view < 3).then_some(Place { dsp: (off as usize >> 14) - 5, bank: 5, at: (off as usize & 0xfff) / 4, view });
+    }
+    let dsp = (off.checked_sub(0x30_0000)? >> 20) as usize;
+    match off & 0xf_ffff {
+        _ if dsp >= DSPS => None,
+        o @ 0..0x6000 => Some(Place { dsp, bank: 0, at: (o as usize & 0x1fff) / 4 & 0x7ff, view: o >> 13 }),
+        o @ 0xa_0000..0xa_8000 if o & 15 == 0 => Some(Place { dsp, bank: 6, at: (o as usize & 0x7fff) / 16, view: 0 }),
+        _ => None,
+    }
+}
+
+/// The DSP and offset of an envelope register.
+fn env_entry(a: u32) -> Option<(usize, u32)> {
+    let n = a.wrapping_sub(ENV_BASE) >> 20;
+    (n < 6 && a - ENV_BASE - (n << 20) < 0x8000).then_some((n as usize, a & 15))
+}
+
+/// Which word of its DSP's bank 6 an envelope sets.
+fn param(dsp: usize, at: usize) -> usize {
+    (at - word(ENV_BASE + ((dsp as u32) << 20))) / 4
+}
+
+/// An envelope entry's target was written: +0 value, +8 control, +0xC target. Gives its number if it is over at once.
+fn arm(mem: &Words, running: &mut Vec<Running>, dsp: usize, at: usize, sample: u64, from: f32) -> Option<usize> {
+    running.retain(|r| r.at != at);
+    let control = mem.get(at + 2);
+    let (samples, timer) = duration(control, f32::from_bits(mem.get(at + 3)));
+    running.push(Running { at, dsp, from, start: sample, samples, timer, interrupt: control >> 24 & 1 == 1 });
+    (samples == 0).then(|| running.len() - 1)
+}
+
+/// Ends an envelope.
+fn done(mem: &Words, running: &mut Vec<Running>, i: usize) -> Running {
+    let r = running.swap_remove(i);
+    if !r.timer {
+        mem.set(r.at, mem.get(r.at + 3));
+    }
+    // The done state the firmware tests for.
+    mem.set(r.at + 2, mem.get(r.at + 2) & !(7 << 25) | 6 << 25);
+    r
 }
 
 fn encode_data(value: f64, view: u32) -> u32 {
@@ -238,6 +328,8 @@ impl Dsp {
                 set: (0, 0),
                 owed: 0.0,
                 ran: 0,
+                times: vec![],
+                side: Side::new(word(END)),
                 links: Links::new(),
                 crew: None,
                 player: Player::default(),
@@ -252,9 +344,10 @@ impl Dsp {
                 probes: vec![],
                 probed: vec![],
             }),
-            mem: vec![0; word(END)],
+            mem: Words::new(word(END)),
             dspm: Dspm::default(),
             running: vec![],
+            due: u64::MAX,
             events: [0; EVENTS],
             sample: 0,
             cycles_per_sample: cpu_hz / SAMPLE_HZ,
@@ -291,39 +384,82 @@ impl Dsp {
         self.audio.crew = prepare.and_then(Crew::new);
     }
 
+    /// Runs the DSPs up to a sample and shows them all that was written until then.
     fn run_audio(&mut self, until: u64, store: &[u8]) {
         let audio = &mut *self.audio;
-        if !audio.on {
-            audio.at = until;
-            return;
+        // A look from outside may come with an older time.
+        let until = until.max(audio.at);
+        if audio.on && audio.at < until {
+            if audio.live { audio.run_live(until, store, self.cycles_per_sample) } else { audio.run_exact(until, store, self.cycles_per_sample) }
         }
-        if audio.at >= until {
-            return;
+        audio.at = until;
+        audio.reach(until, store.len());
+        audio.side.clear();
+    }
+
+    /// Whether what is at an address depends on what the DSPs have done.
+    pub fn is_theirs(&self, a: u32) -> bool {
+        data_place(a).is_some()
+    }
+
+    /// Tells the DSPs at once what was just done, unless they may be behind.
+    fn tell(&mut self) {
+        if !(self.audio.live && self.audio.on) {
+            self.audio.reach(self.sample, self.store);
+            self.audio.side.clear();
         }
-        let batch = Batch { mem: &self.mem, running: &self.running };
-        if audio.live {
-            let due = until - audio.at;
-            let pace = if audio.note() { 1.0 } else { audio.pace };
-            audio.owed = (audio.owed + due as f64 * pace).clamp(-64.0, due as f64);
-            let count = (audio.owed as u64).clamp(1, due);
-            audio.owed -= count as f64;
-            // Only this thread and the crew use what the round points to, and `run` waits for them.
-            let crew = audio.crew.take();
-            let round = unsafe { Round::new(batch, store, audio, self.cycles_per_sample, due, count) };
-            crew::run(&round, crew.as_ref());
-            audio.crew = crew;
-            audio.ran += count;
-            audio.at = until;
-            return;
+    }
+
+    /// Has live DSPs do all samples up to now.
+    pub fn catch_up(&mut self, store: &[u8]) {
+        self.run_audio(self.sample, store);
+    }
+}
+
+impl Audio {
+    /// Tells the DSPs what was written before `sample`, and in it.
+    fn reach(&mut self, sample: u64, store: usize) {
+        let Side { mem, events, parts } = &mut self.side;
+        for (pair, (part, cores)) in parts.iter_mut().zip(self.cores.chunks_mut(2)).enumerate() {
+            part.reach(sample, pair, mem, events, cores, (pair == 0).then_some(&mut self.player), store);
         }
+    }
+
+    fn run_live(&mut self, until: u64, store: &[u8], cycles_per_sample: u64) {
+        let due = until - self.at;
+        let pace = if self.note() { 1.0 } else { self.pace };
+        self.owed = (self.owed + due as f64 * pace).clamp(-64.0, due as f64);
+        let count = (self.owed as u64).clamp(1, due);
+        let mut times = std::mem::take(&mut self.times);
+        times.clear();
+        times.extend((0..count).map(|i| self.at + i * due / count));
+        if count < due {
+            times.extend(self.side.events.iter().map(|e| e.sample).filter(|t| (self.at..until).contains(t)));
+            times.sort_unstable();
+            times.dedup();
+        }
+        self.owed -= times.len() as f64;
+        // Only this thread and the crew use what the round points to, and `run` waits for them.
+        let crew = self.crew.take();
+        let round = unsafe { Round::new(&times, store, self, cycles_per_sample) };
+        crew::run(&round, crew.as_ref());
+        self.crew = crew;
+        self.ran += times.len() as u64;
+        self.times = times;
+    }
+
+    fn run_exact(&mut self, until: u64, store: &[u8], cycles_per_sample: u64) {
+        let audio = self;
         while audio.at < until {
-            audio.player.sample(&self.mem, store, &audio.cores, &mut audio.shared);
+            audio.reach(audio.at, store.len());
+            audio.player.sample(&audio.side.mem, store, &audio.cores, &mut audio.shared);
             audio.usb.before(audio.at, &mut audio.shared[DSPS - 1].usb);
             plug(&mut audio.shared[ext_in::DSP], audio.ext_in.next(audio.at));
             for n in 0..DSPS {
                 for (from, sent) in audio.sent.iter().enumerate() {
                     audio.shared[n].receive(n, from, &sent[(audio.at + 1) as usize & 1]);
                 }
+                let batch = Batch { mem: &audio.side.mem, running: &audio.side.parts[n / 2].running };
                 batch.sample(audio.at, n, &mut audio.cores[n], &mut audio.shared[n]);
             }
             for (shared, sent) in audio.shared.iter_mut().zip(&mut audio.sent) {
@@ -331,7 +467,7 @@ impl Dsp {
             }
             let out = heard(&audio.shared[DSPS - 1]);
             audio.usb.after(&audio.shared[DSPS - 1].usb);
-            audio.triggers.sample(audio.at, &out[2..], self.cycles_per_sample);
+            audio.triggers.sample(audio.at, &out[2..], cycles_per_sample);
             audio.out.push(out);
             if audio.probes.is_empty() {
                 audio.at += 1;
@@ -351,44 +487,13 @@ impl Dsp {
             audio.at += 1;
         }
     }
+}
 
-    /// Where an address lands in the DSPs' own data memory: the core, its memory, the word there
-    /// and the number format of that window.
-    fn data_word(audio: &mut Audio, a: u32) -> Option<(&mut f64, u32)> {
-        let off = a - BASE;
-        if let 0x14000..0x2c000 = off {
-            let view = off >> 12 & 3;
-            let core = &mut audio.cores[(off as usize >> 14) - 5];
-            return (view < 3).then(|| (&mut core.bank5[(off as usize & 0xfff) / 4], view));
-        }
-        let n = off.checked_sub(0x30_0000)? >> 20;
-        let core = audio.cores.get_mut(n as usize)?;
-        match off & 0xf_ffff {
-            o @ 0..0x6000 => Some((&mut core.bank0[(o as usize & 0x1fff) / 4 & 0x7ff], o >> 13)),
-            o @ 0xa_0000..0xa_8000 if o & 15 == 0 => Some((&mut core.params[(o as usize & 0x7fff) / 16], 0)),
-            _ => None,
-        }
-    }
-
-    /// Writes `n` bytes, given left aligned, into the program at `base`, at a byte address.
-    fn patch(&mut self, base: u32, at: u32, n: u32, v: u32) {
-        let mut core = base
-            .checked_sub(PROGRAM)
-            .and_then(|off| self.audio.cores.get_mut((off >> 20) as usize));
-        for i in 0..n {
-            let at = (at + i) & 0xffff;
-            let (w, sh) = (word(base) + at as usize / 4, 24 - 8 * (at & 3));
-            self.mem[w] = self.mem[w] & !(0xff << sh) | (v >> (24 - 8 * i) & 0xff) << sh;
-            if let Some(core) = &mut core {
-                core.changed(at as usize / 2);
-            }
-        }
-    }
-
+impl Dsp {
     /// Whether DSPM's program is only markers, no-ops and an end. Read as the other DSPs' programs are,
     /// which is likely right: it opens and closes as theirs do.
     fn dspm_idles(&self) -> bool {
-        let half = |h: usize| (self.mem[word(DSPM_PROGRAM) + (h >> 1 & 0x3fff)] >> (16 * (!h & 1))) as u16;
+        let half = |h: usize| (self.mem.get(word(DSPM_PROGRAM) + (h >> 1 & 0x3fff)) >> (16 * (!h & 1))) as u16;
         let mut pc = 0;
         while pc < 0x8000 {
             let insn = decode::decode(&std::array::from_fn::<u16, 32, _>(|i| half(pc + i)));
@@ -408,36 +513,33 @@ impl Dsp {
         false
     }
 
-    fn env_entry(a: u32) -> Option<(usize, u32)> {
-        let n = a.wrapping_sub(ENV_BASE) >> 20;
-        (n < 6 && a - ENV_BASE - (n << 20) < 0x8000).then_some((n as usize, a & 15))
-    }
-
+    /// Reads a register. For one that `is_theirs`, `catch_up` first.
     pub fn read(&mut self, a: u32) -> u32 {
         let off = a - BASE;
-        if let Some((_, 0)) = Self::env_entry(a) {
-            self.settle(word(a));
+        if let Some((_, 0)) = env_entry(a) {
+            self.audio.side.look(self.sample, a);
+            self.tell();
         }
-        if let Some((value, view)) = Self::data_word(&mut self.audio, a) {
-            return encode_data(*value, view);
+        if let Some(at) = data_place(a) {
+            return encode_data(*at.of(&mut self.audio.cores[at.dsp]), at.view);
         }
         match off {
-            _ if off >= 0x30_0000 && PROGRAM_CHECK.contains(&(0x30_0000 | off & 0xf_ffff)) => {
-                self.mem[word(a + 0x2_0000)]
-            }
+            _ if off >= 0x30_0000 && PROGRAM_CHECK.contains(&(0x30_0000 | off & 0xf_ffff)) => self.mem.get(word(a + 0x2_0000)),
             0x300..0x378 => self.events[(off as usize - 0x300) / 4],
-            _ => self.mem[word(a)],
+            _ => self.mem.get(word(a)),
         }
     }
 
+    /// Writes a register. Live DSPs hear of it when they get to this sample.
     pub fn write(&mut self, a: u32, v: u32) {
         self.writes += 1;
         if let Some(log) = &mut self.log {
             log.push((self.sample, a, v));
         }
+        self.audio.side.write(self.sample, a, v);
+        self.tell();
         let w = word(a);
-        if let Some((value, view)) = Self::data_word(&mut self.audio, a) {
-            *value = decode_data(v, view);
+        if data_place(a).is_some() {
             let audio = &mut self.audio;
             if v != 0 {
                 audio.set = (a, self.sample);
@@ -446,14 +548,7 @@ impl Dsp {
             }
         }
         if let Some(base) = program_port_base(a) {
-            let command = self.mem[w - 1];
-            // The +404 port takes a float immediate, +704 takes raw program bytes.
-            let bits = if a & 0xfff == 0x404 {
-                to_raw(f32::from_bits(v) as f64)
-            } else {
-                v
-            };
-            self.patch(base, command & 0xffff, command >> 28, bits);
+            patch(&self.mem, base, a, v, |_| ());
         }
         match a {
             DSPM_CONTROL => {
@@ -463,91 +558,55 @@ impl Dsp {
             DSPM_TASK if v >> 24 & 0x7f != 0 => self.dspm.tasks += 1,
             _ => {}
         }
-        if a >= PROGRAM && (a - PROGRAM) & 0xf_ffff < 0x1_0000 {
-            let half = ((a - PROGRAM) & 0xffff) as usize / 2;
-            if let Some(core) = self.audio.cores.get_mut((a - PROGRAM) as usize >> 20) {
-                core.changed(half);
-                core.changed(half + 1);
-            }
-        }
         match a - BASE {
             // Cluster reset and the delay memory fills: bit 31 reads back clear when done.
-            0x0c => self.mem[w] = v & 0x7fff_ffff,
+            0x0c => self.mem.set(w, v & 0x7fff_ffff),
             0x44 | 0x54 => {
-                self.mem[w] = v & 0x7fff_ffff;
+                self.mem.set(w, v & 0x7fff_ffff);
                 if v >> 28 & 1 == 1 {
                     self.raise(EVENT_FILL, 1);
-                }
-                // Fills are only ever zeros over all that is used.
-                if v >> 30 == 3 {
-                    for core in &mut self.audio.cores {
-                        core.delay.clear((a - BASE == 0x44) as usize);
-                    }
                 }
             }
             o @ 0x300..0x378 => self.events[(o as usize - 0x300) / 4] = v,
             _ => {
-                self.mem[w] = v;
-                self.audio.player.write(&self.mem, self.store, a, v);
-                if let Some((dsp, memory, at)) = delay::entry(a) {
-                    self.audio.cores[dsp].delay.set(memory, at, v);
-                }
-                if let Some((dsp, 0xc)) = Self::env_entry(a) {
-                    self.start(dsp, w - 3);
+                self.mem.set(w, v);
+                if let Some((dsp, 0xc)) = env_entry(a) {
+                    // Only the DSPs know the value it starts from.
+                    if let Some(i) = arm(&self.mem, &mut self.running, dsp, w - 3, self.sample, 0.0) {
+                        self.finish(i);
+                    }
+                    self.find_due();
                 }
             }
         }
     }
 
-    /// An envelope entry's target was written: +0 value, +8 control, +0xC target.
-    fn start(&mut self, dsp: usize, at: usize) {
-        self.running.retain(|r| r.at != at);
-        let control = self.mem[at + 2];
-        let interrupt = control >> 24 & 1 == 1;
-        let target = f32::from_bits(self.mem[at + 3]);
-        let (samples, timer) = duration(control, target);
-        let id = (at - word(ENV_BASE + ((dsp as u32) << 20))) / 4;
-        self.settle(at);
-        let from = self.audio.cores[dsp].params[id] as f32;
-        self.running.push(Running { at, dsp, from, start: self.sample, samples, timer, interrupt });
-        if samples == 0 {
-            self.finish(self.running.len() - 1);
-        }
-    }
-
-    fn settle(&mut self, at: usize) {
-        if let Some(r) = self.running.iter().find(|r| r.at == at && !r.timer) {
-            let to = f32::from_bits(self.mem[at + 3]);
-            let part = (self.sample - r.start) as f32 / r.samples as f32;
-            let v = r.from + (to - r.from) * part.min(1.0);
-            let id = (at - word(ENV_BASE + ((r.dsp as u32) << 20))) / 4;
-            self.audio.cores[r.dsp].params[id] = v as f64;
-        }
-    }
-
     fn finish(&mut self, i: usize) {
-        let r = self.running.swap_remove(i);
-        if !r.timer {
-            self.mem[r.at] = self.mem[r.at + 3];
-            let id = (r.at - word(ENV_BASE + ((r.dsp as u32) << 20))) / 4;
-            self.audio.cores[r.dsp].params[id] = f32::from_bits(self.mem[r.at]) as f64;
-        }
-        // The done state the firmware tests for.
-        self.mem[r.at + 2] = self.mem[r.at + 2] & !(7 << 25) | 6 << 25;
+        let r = done(&self.mem, &mut self.running, i);
         if r.interrupt {
             self.raise(EVENT_ENV + r.dsp, 1);
         }
+    }
+
+    fn find_due(&mut self) {
+        self.due = self.running.iter().map(|r| r.start + r.samples).min().unwrap_or(u64::MAX);
     }
 
     fn raise(&mut self, event: usize, status: u32) {
         self.events[event] = status;
     }
 
-    /// `store` is what is known of the sample store.
+    /// `store` is what is known of the sample store. Live DSPs may stay behind for a while and then do many samples at
+    /// once, which changes nothing in the sound and is much quicker: one at a time can't be shared among threads.
     pub fn poll(&mut self, now: u64, store: &[u8]) {
-        self.store = store.len();
         self.sample = now / self.cycles_per_sample;
-        self.run_audio(self.sample, store);
+        self.store = store.len();
+        if !self.can_lag() {
+            self.run_audio(self.sample, store);
+        }
+        if self.sample < self.due {
+            return;
+        }
         let mut i = 0;
         while i < self.running.len() {
             if self.sample >= self.running[i].start + self.running[i].samples {
@@ -556,20 +615,24 @@ impl Dsp {
                 i += 1;
             }
         }
+        self.find_due();
     }
 
-    /// Whether nothing yet depends on the samples up to now. Live DSPs then do more of them at once later, which
-    /// changes nothing in the sound and is much quicker: one at a time can't be shared among threads.
+    fn can_lag(&self) -> bool {
+        self.audio.live && self.audio.on && self.sample < self.audio.at + LAZY
+    }
+
+    /// Whether `poll` would do nothing yet.
     pub fn can_wait(&self, now: u64) -> bool {
         self.audio.live && now < self.next_event() && now / self.cycles_per_sample < self.audio.at + LAZY
     }
 
     pub fn next_event(&self) -> u64 {
-        self.running.iter().map(|r| (r.start + r.samples) * self.cycles_per_sample).min().unwrap_or(u64::MAX)
+        self.due.saturating_mul(self.cycles_per_sample)
     }
 
     pub fn irqs(&self) -> impl Iterator<Item = (usize, bool)> {
-        let mask = self.mem[0x200 / 4];
+        let mask = self.mem.get(0x200 / 4);
         self.events.iter().enumerate().map(move |(n, &s)| (EVENT_IRQ + n, s != 0 && mask >> n & 1 == 1))
     }
 }

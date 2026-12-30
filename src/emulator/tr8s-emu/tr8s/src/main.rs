@@ -4,7 +4,7 @@ use tr8s_emu::card::{Card, Shared, save};
 use tr8s_emu::machine::Machine;
 use tr8s_emu::memory::{self, Memory};
 
-const USAGE: &str = "usage: tr8s boot FIRMWARE.bin [MS] [--flash DUMP.bin] [--nor DUMP.bin] [--at MS:ACTION]...\n       tr8s usb FIRMWARE.bin [--flash DUMP.bin] [--nor DUMP.bin]\n       tr8s bench FIRMWARE.bin [--flash DUMP.bin] [--nor DUMP.bin] [--patterns 1-01,2-12 | --scan] [--ms MS]";
+const USAGE: &str = "usage: tr8s boot FIRMWARE.bin [MS] [--flash DUMP.bin] [--nor DUMP.bin] [--at MS:ACTION]...\n       tr8s usb FIRMWARE.bin [--flash DUMP.bin] [--nor DUMP.bin]\n       tr8s bench FIRMWARE.bin [--flash DUMP.bin] [--nor DUMP.bin] [--patterns 1-01,2-12 | --scan | --kits] [--ms MS]";
 
 /// The bytes of a MIDI message written in hex, as in 99247f or 99.24.7f.
 fn midi_bytes(hex: &str) -> Vec<u8> {
@@ -94,6 +94,9 @@ fn measure(args: &[String]) {
     let ms = option("--ms").map(|s| s.parse().expect("milliseconds"));
     if args.iter().any(|a| a == "--scan") {
         return bench::scan(new, ms.unwrap_or(1500));
+    }
+    if args.iter().any(|a| a == "--kits") {
+        return bench::kits(new, 5);
     }
     let number = |s: &str| {
         let (bank, n) = s.split_once('-').unwrap_or(("1", s));
@@ -365,6 +368,7 @@ fn boot(args: &[String]) {
         println!();
     }
     if let Some((path, _)) = wav {
+        m.run_dsps();
         let audio = &m.bus.io.dsp.audio;
         println!("{} recordings started, {} of them as stand-ins and {} missing from the sample store", audio.player.started, audio.player.stood_in, audio.player.missing);
         for c in &audio.cores {

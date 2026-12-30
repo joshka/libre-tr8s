@@ -9,6 +9,7 @@
 use super::exec::{Core, DSPS, Shared, bus_targets};
 use super::ext_in::{self, ExtIn};
 use super::player::Player;
+use super::side::{Event, Part, Words};
 use super::{Batch, heard, plug, usb};
 use crate::io::triggers::Assign;
 use std::cell::UnsafeCell;
@@ -116,11 +117,13 @@ struct Progress {
     taken: AtomicBool,
 }
 
-/// Samples to run while the ARM cores write nothing, and all that takes.
+/// Samples to run, with what the ARM cores wrote meanwhile, and all that takes.
 ///
 /// Whoever has set a pair's `taken` may use its two cores and what else `sample` says belongs to it.
 pub struct Round<'a> {
-    pub batch: Batch<'a>,
+    mem: &'a Words,
+    events: &'a [Event],
+    parts: *mut Part,
     pub store: &'a [u8],
     pub links: &'a Links,
     pub cores: *mut Core,
@@ -133,9 +136,8 @@ pub struct Round<'a> {
     pub cycles_per_sample: u64,
     /// Samples run before.
     pub ran: u64,
-    /// The first sample of machine time, how many pass, and how many to run in them.
-    pub at: u64,
-    pub due: u64,
+    /// The samples of machine time to run.
+    times: &'a [u64],
     pub count: u64,
     pairs: [Progress; PAIRS],
     /// A thread gave up, so the others would wait for ever.
@@ -149,10 +151,14 @@ impl<'a> Round<'a> {
     /// The pointers must stay valid, `cores` and `shared` for all six DSPs, and unused by others until
     /// `work` has returned everywhere.
     pub unsafe fn new(
-        batch: Batch<'a>, store: &'a [u8], audio: &'a mut super::Audio, cycles_per_sample: u64, due: u64, count: u64,
+        times: &'a [u64], store: &'a [u8], audio: &'a mut super::Audio, cycles_per_sample: u64,
     ) -> Round<'a> {
         Round {
-            batch, store, cycles_per_sample, due, count,
+            store, cycles_per_sample, times,
+            count: times.len() as u64,
+            mem: &audio.side.mem,
+            events: &audio.side.events,
+            parts: audio.side.parts.as_mut_ptr(),
             links: &audio.links,
             cores: audio.cores.as_mut_ptr(),
             shared: audio.shared.as_mut_ptr(),
@@ -162,7 +168,6 @@ impl<'a> Round<'a> {
             triggers: &mut audio.triggers,
             out: &mut audio.out,
             ran: audio.ran,
-            at: audio.at,
             pairs: Default::default(),
             broken: false.into(),
         }
@@ -211,6 +216,9 @@ impl<'a> Round<'a> {
 
     /// Takes a pair as far as it gets, waiting only for pairs that others are running.
     fn advance(&self, pair: usize) {
+        // Another thread may have translated this pair's code.
+        #[cfg(target_arch = "aarch64")]
+        unsafe { std::arch::asm!("isb") };
         let p = &self.pairs[pair];
         let mut i = p.done.load(Acquire);
         while i < self.count {
@@ -233,15 +241,19 @@ impl<'a> Round<'a> {
     }
 
     unsafe fn sample(&self, pair: usize, i: u64) {
-        let now = self.at + i * self.due / self.count;
+        let now = self.times[i as usize];
         let (cores, shared) = unsafe {
             (std::slice::from_raw_parts_mut(self.cores.add(2 * pair), 2), std::slice::from_raw_parts_mut(self.shared.add(2 * pair), 2))
         };
+        let part = unsafe { &mut *self.parts.add(pair) };
+        let player = (pair == 0).then(|| unsafe { &mut *self.player });
+        part.reach(now, pair, self.mem, self.events, cores, player, self.store.len());
+        let batch = Batch { mem: self.mem, running: &part.running };
         if pair == PAIRS - 1 {
             unsafe { (*self.usb).before(now, &mut shared[1].usb) };
         }
         if pair == 0 {
-            unsafe { (*self.player).sample(self.batch.mem, self.store, cores, shared) };
+            unsafe { (*self.player).sample(self.mem, self.store, cores, shared) };
         }
         if pair == ext_in::DSP / 2 {
             plug(&mut shared[ext_in::DSP % 2], unsafe { (*self.ext_in).next(now) });
@@ -250,7 +262,7 @@ impl<'a> Round<'a> {
         for n in [1, 0] {
             let (core, shared) = (&mut cores[n], &mut shared[n]);
             unsafe { self.links.before(self.ran + i, core, shared) };
-            self.batch.sample(now, 2 * pair + n, core, shared);
+            batch.sample(now, 2 * pair + n, core, shared);
             unsafe { self.links.after(self.ran + i, core) };
         }
         if pair == PAIRS - 1 {

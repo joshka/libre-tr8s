@@ -221,3 +221,41 @@ pub fn scan(new: impl Fn() -> Machine + Sync, ms: u64) {
         println!("{}  {:5.0}  {list}  {:5.1} {:>5.0}% {slow:>6.2}  {:02x?} {text} {}", name(*pattern), all(each, 0), all(each, 1), load * 100.0, &shown[0][10..], fault.clone().unwrap_or_default());
     }
 }
+
+/// Times kit changes while a pattern plays, as the app runs them. Each step is counted against what it may take, 10 ms
+/// at a time, so that a slow millisecond the app makes up for at once doesn't count.
+pub fn kits(new: impl Fn() -> Machine + Sync, times: usize) {
+    println!("{:<8} {:>12} {:>12} {:>12} {:>18}", "", "over, ms", "worst 10 ms", "quality", "sound");
+    let mut over: Vec<f64> = vec![];
+    for run in 1..=times {
+        let (late, worst, sum) = std::thread::scope(|s| s.spawn(|| change_kits(new())).join().unwrap());
+        println!("run {run:<4} {:>12.1} {:>11.0}% {:>11.0}% {sum:>18x}", late, worst * 100.0, 100.0 * (LOAD / worst).min(1.0));
+        over.push(late);
+    }
+    over.sort_by(f64::total_cmp);
+    println!("Over its time for each kit change: median {:.1} ms, from {:.1} to {:.1}", over[times / 2], over[0], over[times - 1]);
+}
+
+/// The milliseconds of sound made too slowly for each of 8 changes, the load of the worst 10 ms, and a sum of the sound.
+fn change_kits(mut m: Machine) -> (f64, f64, u64) {
+    m.bus.io.dsp.set_crew(Some(tr8s_emu::urgent));
+    part(&mut m, READY, false);
+    tr8s_emu::urgent();
+    m.bus.io.dsp.set_live(true);
+    m.bus.io.dsp.audio.on = true;
+    tap(&mut m, front::KIT);
+    tap(&mut m, front::START);
+    part(&mut m, 1000, true);
+    m.bus.io.dsp.audio.out.clear();
+    let (mut late, mut worst) = (0, 0.0f64);
+    for _ in 0..8 {
+        m.encoder(0, 1);
+        for _ in 0..50 {
+            let load = part(&mut m, 10, true).wall.as_secs_f64() * 100.0;
+            late += (load > LOAD) as u32;
+            worst = worst.max(load);
+        }
+    }
+    let sum = m.bus.io.dsp.audio.out.iter().flatten().fold(0u64, |s, v| (s ^ v.to_bits() as u64).wrapping_mul(0x100_0000_01b3));
+    (late as f64 * 10.0 / 8.0, worst, sum)
+}

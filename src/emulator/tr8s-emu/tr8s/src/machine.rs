@@ -280,6 +280,7 @@ impl Machine {
     /// Lets the DSPs catch up with the ARM cores. Otherwise they wait until a core needs them.
     pub fn run_dsps(&mut self) {
         self.bus.io.dsp.poll(self.now, &self.bus.io.nor.data);
+        self.bus.io.dsp.catch_up(&self.bus.io.nor.data);
     }
 
     /// Like `run`, in milliseconds.

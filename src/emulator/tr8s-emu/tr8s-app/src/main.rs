@@ -1903,6 +1903,48 @@ pub mod tests {
         assert!(slowest < 300, "{name}: {slowest} ms late");
     }
 
+    /// Changes kits while a pattern plays, with everything but the loudspeaker, and prints how much of the sound was left
+    /// out: `cargo test --release kit_changes -- --nocapture`. Only the worst is an error, as the Mac may be busy.
+    #[test]
+    fn kit_changes_leave_the_sound_whole() {
+        let (Some(image), Some(flash), Some(nor)) = (image(), local("boot-flash.bin"), local("sample-flash.bin")) else { return };
+        let mut media = Media::firmware(std::fs::read(image).unwrap()).unwrap();
+        media.flash = Some(Arc::new(std::fs::read(flash).unwrap()));
+        media.nor = Some(Arc::new(std::fs::read(nor).unwrap()));
+        let changes = |mut r: Runner| {
+            tr8s_emu::urgent();
+            // As the engine does it: a step whenever the device wants more.
+            let play = |r: &mut Runner, ms: u64| {
+                let until = r.ms() + ms;
+                while r.ms() < until {
+                    if r.wants_sound() { r.sound_step() } else { std::thread::sleep(Duration::from_micros(500)) }
+                }
+            };
+            r.run_until(4700);
+            r.apply(Command::Sound(Some(To::Speakers)));
+            for button in [front::KIT, front::START] {
+                r.apply(Command::Button(button, true));
+                r.apply(Command::Button(button, false));
+                play(&mut r, 1500);
+            }
+            let count = |r: &Runner| (r.m.bus.io.dsp.audio.at, r.m.bus.io.dsp.audio.cores[0].t, r.details().sound.unwrap().1);
+            let mut left_out = vec![];
+            let gaps = count(&r).2;
+            for _ in 0..16 {
+                let before = count(&r);
+                r.apply(Command::Encoder(0, 1));
+                play(&mut r, 400);
+                let after = count(&r);
+                left_out.push(((after.0 - before.0) - (after.1 - before.1)) as f64 / 96.0);
+            }
+            (left_out, count(&r).2 - gaps)
+        };
+        let (left_out, gaps) = std::thread::scope(|s| s.spawn(|| changes(Runner::new(&media))).join().unwrap());
+        let list = left_out.iter().map(|ms| format!("{ms:.1}")).collect::<Vec<_>>().join(" ");
+        println!("milliseconds of sound left out at each change: {list}; {gaps} gaps");
+        assert!(left_out.iter().sum::<f64>() < 16.0 * 200.0, "{list}");
+    }
+
     /// The same for USB audio, into a pretended device, or with TR8S_DEVICE=1 the installed one. Prints what
     /// it costs beside the loudspeakers: `cargo test --release usb_sound -- --nocapture`.
     #[test]
