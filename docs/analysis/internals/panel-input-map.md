@@ -17,6 +17,12 @@ serial channel 4. A few modifier keys are scanned directly by the main CPU as GP
 is the consolidated map of the observed frame types and control IDs. The link setup and the
 sub-CPU's event loop are described in [Sub-CPU](sub-cpu.md).
 
+![TR-8S front panel with the hexadecimal ID of every button, knob, fader and encoder](../../assets/img/panel-input-map.svg)
+
+*Control IDs in hexadecimal, on a simplified drawing of the panel. Buttons, knobs and faders, and
+encoders are numbered separately, so the same ID can appear once in each color. SHIFT and CLEAR show
+their main-CPU key IDs. The tables below give the same IDs as text.*
+
 ## Frame formats (observed)
 
 The sub-CPU sends 8-bit bytes at runtime; one-byte heartbeats can appear between frames.
