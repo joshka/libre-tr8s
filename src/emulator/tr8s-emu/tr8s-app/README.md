@@ -35,7 +35,8 @@ The first pattern shows after about three seconds.
 | Panel menu | The main modes (⌘1 to ⌘8), and holding buttons |
 | File menu | Open files, change the three it runs from, or open recent ones again; save a recording, an SD card or a memory dump |
 | Device menu | Restart, sound on or off, USB, EXT IN, SD cards, recording |
-| Help menu | The guides, Roland's manual and Save Problem Report |
+| Help menu | The guides, Roland's manual, Save Problem Report, and the licences of everything in the app |
+| TR-8S Emulator > About | The version and build, which a problem report and the log have too |
 | Inspector (⌥⌘I) | **Run:** files, speed, sound, and whether your changes are saved. **MIDI:** ports, traffic and trigger pulses. **Core 1:** the firmware's own messages. **Registers:** hardware we have no model of |
 
 The emulator guide explains each part: [keyboard](../README.md#keyboard), [MIDI](../README.md#midi-in),

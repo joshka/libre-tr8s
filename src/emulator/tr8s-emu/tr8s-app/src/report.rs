@@ -38,7 +38,7 @@ fn mac() -> String {
     let built = built.and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs());
     format!(
         "App: {} built {built}\nMac: {}, {}, {} cores\nmacOS: {}\nLoad: {}\n",
-        env!("CARGO_PKG_VERSION"),
+        crate::VERSION,
         ask("/usr/sbin/sysctl", &["-n", "hw.model"]),
         ask("/usr/sbin/sysctl", &["-n", "machdep.cpu.brand_string"]),
         ask("/usr/sbin/sysctl", &["-n", "hw.ncpu"]),

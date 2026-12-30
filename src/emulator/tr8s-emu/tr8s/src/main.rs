@@ -4,7 +4,7 @@ use tr8s_emu::card::{Card, Shared, save};
 use tr8s_emu::machine::Machine;
 use tr8s_emu::memory::{self, Memory};
 
-const USAGE: &str = "usage: tr8s boot FIRMWARE.bin [MS] [--flash DUMP.bin] [--nor DUMP.bin] [--at MS:ACTION]...\n       tr8s usb FIRMWARE.bin [--flash DUMP.bin] [--nor DUMP.bin]\n       tr8s bench FIRMWARE.bin [--flash DUMP.bin] [--nor DUMP.bin] [--patterns 1-01,2-12 | --scan | --kits] [--ms MS]";
+const USAGE: &str = "usage: tr8s boot FIRMWARE.bin [MS] [--flash DUMP.bin] [--nor DUMP.bin] [--at MS:ACTION]...\n       tr8s usb FIRMWARE.bin [--flash DUMP.bin] [--nor DUMP.bin]\n       tr8s bench FIRMWARE.bin [--flash DUMP.bin] [--nor DUMP.bin] [--patterns 1-01,2-12 | --scan | --kits] [--ms MS]\n       tr8s --version";
 
 /// The bytes of a MIDI message written in hex, as in 99247f or 99.24.7f.
 fn midi_bytes(hex: &str) -> Vec<u8> {
@@ -465,6 +465,7 @@ fn main() {
         Some("boot") => boot(&args[1..]),
         Some("usb") => usb(&args[1..]),
         Some("bench") => measure(&args[1..]),
+        Some("--version" | "-V") => println!("tr8s {}", env!("CARGO_PKG_VERSION")),
         _ => eprintln!("{USAGE}"),
     }
 }

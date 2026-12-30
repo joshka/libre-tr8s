@@ -73,6 +73,7 @@ fn run(app: &App, frame: &Frame, details: &Details, ui: Ui) -> El {
     let status = col()
         .w_full()
         .gap(2.0)
+        .child(field(ui, "App", crate::VERSION))
         .child(field(ui, "Firmware", if media.known { "v3.00, checksum matches" } else { "Unknown version" }))
         .child(field(ui, "Kits and patterns", memory(media.flash.is_some())))
         .child(field(ui, "Samples", memory(media.nor.is_some())))

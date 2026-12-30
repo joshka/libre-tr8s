@@ -17,7 +17,7 @@ use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
-use std::sync::mpsc::{RecvTimeoutError, channel};
+use std::sync::mpsc::{RecvTimeoutError, channel, sync_channel};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -40,6 +40,8 @@ pub type Job = Box<dyn FnOnce(&mut App) -> bool + Send>;
 struct Door {
     send: Arc<dyn Fn(Job) + Send + Sync>,
     open: Arc<AtomicBool>,
+    /// Whether the one it was opened for has left. Nothing more is done for them then.
+    gone: Arc<AtomicBool>,
 }
 
 impl Door {
@@ -47,6 +49,9 @@ impl Door {
         const WAITING: u8 = 0;
         const STARTED: u8 = 1;
         const GIVEN_UP: u8 = 2;
+        if self.gone.load(Ordering::SeqCst) {
+            return Err("The agent has gone.".into());
+        }
         let (tx, rx) = channel();
         let state = Arc::new(AtomicU8::new(WAITING));
         let (open, its) = (self.open.clone(), state.clone());
@@ -92,7 +97,7 @@ impl Server {
     fn start(path: PathBuf, send: impl Fn(Job) + Send + Sync + 'static) -> Result<Server, String> {
         let listener = listen(&path)?;
         let server = Server { path, open: Arc::new(AtomicBool::new(true)), here: Default::default() };
-        let door = Door { send: Arc::new(send), open: server.open.clone() };
+        let door = Door { send: Arc::new(send), open: server.open.clone(), gone: Default::default() };
         let here = server.here.clone();
         std::thread::spawn(move || {
             static NEXT: AtomicU32 = AtomicU32::new(0);
@@ -118,7 +123,7 @@ impl Server {
                 }
                 let (door, here) = (door.clone(), here.clone());
                 std::thread::spawn(move || {
-                    serve(stream, &tools::Session { door: door.clone(), id });
+                    serve(stream, &tools::Session { door: Door { gone: Default::default(), ..door.clone() }, id });
                     here.lock().unwrap().retain(|h| h.0 != id);
                     // Whatever it still held must not stick.
                     let _ = door.act(move |app| app.drop_by(By::Agent(id)));
@@ -173,14 +178,22 @@ fn listen(path: &Path) -> Result<UnixListener, String> {
 /// Answers calls, a line of JSON each: `{"tool", "arguments"}` gets `{"ok"}` or `{"error"}`.
 fn serve(stream: UnixStream, session: &tools::Session) {
     let Ok(mut out) = stream.try_clone() else { return };
-    let mut lines = BufReader::new(stream);
-    let mut greeted = false;
-    loop {
-        let mut line = String::new();
-        match (&mut lines).take(LONGEST_LINE).read_line(&mut line) {
-            Ok(n) if n > 0 && line.ends_with('\n') => {}
-            _ => return,
+    let (tx, lines) = sync_channel(1);
+    let gone = session.door.gone.clone();
+    // Reads on during a call, to notice when the agent leaves or cancels it.
+    std::thread::spawn(move || {
+        let mut from = BufReader::new(stream);
+        loop {
+            let mut line = String::new();
+            let read = (&mut from).take(LONGEST_LINE).read_line(&mut line);
+            if read.is_err() || !line.ends_with('\n') || tx.send(line).is_err() {
+                break;
+            }
         }
+        gone.store(true, Ordering::SeqCst);
+    });
+    let mut greeted = false;
+    for line in lines {
         if !greeted {
             greeted = true;
             let _ = session.door.act(|app| app.say("An agent is using the emulator. Settings has the switch to stop that."));
@@ -194,9 +207,11 @@ fn serve(stream: UnixStream, session: &tools::Session) {
             Err(why) => json!({ "error": why }),
         };
         if out.write_all(format!("{answer}\n").as_bytes()).is_err() {
-            return;
+            break;
         }
     }
+    // Ends the other thread too.
+    let _ = out.shutdown(Shutdown::Both);
 }
 
 impl App {

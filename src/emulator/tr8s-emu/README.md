@@ -35,6 +35,7 @@ The app's Help menu opens those marked *.
 | [Known issues](docs/known-issues.md) * | What looks wrong, why, and whether it matters |
 | [The `tr8s` command](docs/command-line.md) | Every option, control name and line of the report |
 | [How it works](docs/architecture.md) | The parts, timing, memory, sound, and what isn't real |
+| [Changes](CHANGELOG.md) | What is new in each version |
 | [Debugging and extending](docs/developing.md) | Tests, finding a fault, adding a device or instruction |
 | [Hardware notes](docs/hardware.md) | What we learned about the TR-8S itself |
 

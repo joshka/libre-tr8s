@@ -47,7 +47,8 @@ There is no tool that reads a pattern as a list of steps: an agent sees it as yo
 - **It can't turn on the microphone** or let itself in: only you can do either.
 - **Only programs under your own account can connect,** through a socket in
   `~/Library/Application Support/TR-8S Emulator/agents`. Nothing listens on the network.
-- The app says when an agent connects. Turning the switch off cuts it off at once, and lets go of any button it held.
+- The app says when an agent connects. Turning the switch off cuts it off at once, and lets go of anything it held.
+  So does stopping the agent in the middle of something, but what it already did stays done.
 - What an agent does with controls is in the log like your own moves, and `tr8s boot --replay` repeats it.
 
 ## When it doesn't work

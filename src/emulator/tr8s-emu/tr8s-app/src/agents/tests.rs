@@ -1,5 +1,5 @@
 //! The whole way, from the protocol to the firmware, but for the window.
-use super::bridge::Bridge;
+use super::bridge::{Bridge, Said, read, speak};
 use super::*;
 use crate::tests::image;
 use std::sync::mpsc::Receiver;
@@ -27,7 +27,7 @@ impl Stage {
     }
 
     fn bridge(&self) -> Bridge {
-        Bridge { path: Some(self.dir.join("agents/socket")), app: None }
+        Bridge::new(Some(self.dir.join("agents/socket")), Default::default())
     }
 
     /// Runs the agent's side on a thread of its own while the app does as it's asked.
@@ -51,9 +51,18 @@ impl Drop for Stage {
     }
 }
 
+/// One line and its answer, on this thread.
+fn answer(bridge: &mut Bridge, line: &str) -> Option<Value> {
+    match read(line, &bridge.calls) {
+        Said::Nothing => None,
+        Said::Answer(answer) => Some(answer),
+        Said::Call(call) => bridge.make(&call),
+    }
+}
+
 fn call(bridge: &mut Bridge, tool: &str, arguments: Value) -> Result<Value, String> {
     let request = json!({ "jsonrpc": "2.0", "id": 7, "method": "tools/call", "params": { "name": tool, "arguments": arguments } });
-    let mut answer = bridge.answer(&request.to_string()).unwrap();
+    let mut answer = answer(bridge, &request.to_string()).unwrap();
     assert_eq!(answer["id"], 7, "{answer}");
     let text = answer["result"]["content"][0]["text"].take().as_str().expect("text").to_string();
     if answer["result"]["isError"] == true { Err(text) } else { Ok(serde_json::from_str(&text).unwrap_or(Value::String(text))) }
@@ -61,8 +70,8 @@ fn call(bridge: &mut Bridge, tool: &str, arguments: Value) -> Result<Value, Stri
 
 #[test]
 fn the_protocol_works_without_the_app() {
-    let mut bridge = Bridge { path: Some("/nowhere/socket".into()), app: None };
-    let mut ask = |text: &str| bridge.answer(text);
+    let mut bridge = Bridge::new(Some("/nowhere/socket".into()), Default::default());
+    let mut ask = |text: &str| answer(&mut bridge, text);
     let hello = ask(r#"{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}"#).unwrap();
     assert_eq!((&hello["id"], hello["result"]["protocolVersion"].as_str()), (&json!(0), Some("2025-06-18")));
     let newer = ask(r#"{"jsonrpc":"2.0","id":"a","method":"initialize","params":{"protocolVersion":"2030-01-01"}}"#).unwrap();
@@ -241,6 +250,55 @@ fn an_agent_works_the_real_firmware() {
         assert!(start.elapsed() < Duration::from_secs(5), "still held");
         stage.play(|| std::thread::sleep(Duration::from_millis(20)));
     }
+}
+
+/// A program that speaks the protocol over pipes, as the real ones do.
+#[test]
+fn a_long_call_can_be_cancelled_and_holds_nothing_up() {
+    let Some(image) = image() else { return };
+    let mut stage = Stage::new("cancel");
+    let path = stage.dir.join("agents/socket");
+    let (input, mut to) = std::io::pipe().unwrap();
+    let (from, out) = std::io::pipe().unwrap();
+    let bridge = std::thread::spawn(move || speak(BufReader::new(input), out, Some(path)));
+    let mut from = BufReader::new(from).lines();
+    stage.play(|| {
+        let mut send = |value: Value| writeln!(to, "{value}").unwrap();
+        let mut hear = || serde_json::from_str::<Value>(&from.next().unwrap().unwrap()).unwrap();
+        let tool = |id: u32, name: &str, args: Value| json!({ "jsonrpc": "2.0", "id": id, "method": "tools/call", "params": { "name": name, "arguments": args } });
+        let cancel = |id: u32| json!({ "jsonrpc": "2.0", "method": "notifications/cancelled", "params": { "requestId": id } });
+        send(tool(1, "open_files", json!({ "paths": [image] })));
+        assert_eq!(hear()["id"], 1);
+        let start = std::time::Instant::now();
+        send(tool(2, "operate", json!({ "steps": [{ "hold": "MUTE" }, { "pad": 200, "ms": 9000 }] })));
+        send(tool(3, "operate", json!({ "steps": [{ "wait": 9000 }] })));
+        send(tool(4, "status", json!({})));
+        send(json!({ "jsonrpc": "2.0", "id": 5, "method": "ping" }));
+        // Before the calls that came first.
+        assert_eq!(hear()["id"], 5);
+        std::thread::sleep(Duration::from_millis(500));
+        send(cancel(3));
+        send(cancel(2));
+        // Neither gets an answer, and the next call goes on.
+        let next = hear();
+        assert!(next["id"] == 4 && next["result"]["isError"] == false, "{next}");
+        assert!(start.elapsed() < Duration::from_secs(6), "{:?}", start.elapsed());
+        std::thread::sleep(Duration::from_millis(200));
+    });
+    assert!(!stage.app.held(front_mute()) && !stage.app.held(crate::hands::PAD) && !stage.app.pad_down);
+
+    // Turning agents away lets go of the pad too.
+    writeln!(to, "{}", json!({ "jsonrpc": "2.0", "id": 6, "method": "tools/call", "params": { "name": "operate", "arguments": { "steps": [{ "pad": 200, "ms": 9000 }] } } })).unwrap();
+    let start = std::time::Instant::now();
+    while !stage.app.pad_down {
+        assert!(start.elapsed() < Duration::from_secs(5), "never hit");
+        stage.play(|| std::thread::sleep(Duration::from_millis(20)));
+    }
+    stage.app.set_agents(false);
+    assert!(!stage.app.pad_down && !stage.app.held(crate::hands::PAD));
+    assert_eq!(serde_json::from_str::<Value>(&from.next().unwrap().unwrap()).unwrap()["result"]["isError"], true);
+    drop(to);
+    bridge.join().unwrap().unwrap();
 }
 
 fn front_mute() -> u8 {

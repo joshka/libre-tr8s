@@ -494,7 +494,7 @@ impl App {
         }
         // A latched button is down as the power comes on, as if someone held it. So is one that an agent holds.
         self.hands.keep_latches();
-        for id in self.hands.down() {
+        for id in self.hands.down().into_iter().filter(|&id| id != hands::PAD) {
             engine.send(Command::Button(id, true));
         }
         self.frame = Frame::default();
@@ -754,6 +754,20 @@ impl App {
         if let Err(e) = opened {
             self.say(format!("Can't open the guide: {e}"));
         }
+    }
+
+    /// The Mac's own panel. What isn't set here is from the bundle: the icon, and the text in Credits.html.
+    fn about(&mut self) {
+        let (version, build) = VERSION.trim_end_matches(')').split_once(" (").unwrap_or((VERSION, ""));
+        if let Err(e) = rune::AboutPanel::new().name("TR-8S Emulator").version(version).build(build).show() {
+            self.say(format!("Can't show the version: {e}. It is {VERSION}."));
+        }
+    }
+
+    /// The licences of all that is in the app, which the Makefile puts beside it. Without that, only ours.
+    fn read_notices(&mut self, tx: &mut Tx) {
+        let beside = std::env::current_exe().ok().and_then(|exe| exe.parent()?.join("../Resources/Notices.txt").canonicalize().ok());
+        self.read_guide(beside.as_deref().and_then(Path::to_str).unwrap_or(LICENCE), tx);
     }
 
     /// Shows where the app keeps things in Finder.
@@ -1033,6 +1047,7 @@ fn menus(state: Menu) -> Vec<MenuItem<App>> {
     };
     vec![
         // Without a menu's name it goes in the app's own.
+        MenuItem::about("About TR-8S Emulator", |s: &mut App, _| s.about()).id("about"),
         MenuItem::new("Settings…", |s: &mut App, tx| s.open_settings(tx)).id("settings").key_equivalent(key("cmd+,")),
         MenuItem::new("Open…", |_: &mut App, tx| open_dialog(tx)).id("open").menu("File").key_equivalent(key("cmd+o")),
         MenuItem::submenu("Open Recent", recent).id("recent").menu("File").enabled(!state.recent.is_empty()),
@@ -1129,6 +1144,7 @@ fn menus(state: Menu) -> Vec<MenuItem<App>> {
         .menu("Help"),
         // Also after the firmware has stopped or was closed.
         MenuItem::new("Save Problem Report…", |_: &mut App, tx| report_dialog(tx)).id("help-report").menu("Help"),
+        MenuItem::new("Licences and Notices", |s: &mut App, tx| s.read_notices(tx)).id("help-notices").menu("Help"),
     ]
 }
 
@@ -1138,6 +1154,7 @@ const GUIDE: &str = "../README.md";
 const MUSIC_PROGRAMS: &str = "../docs/usb-sound.md";
 pub const AGENTS: &str = "../docs/agents.md";
 const WINDOW: &str = "README.md";
+const LICENCE: &str = "../LICENSE";
 const KNOWN_ISSUES: &str = "../docs/known-issues.md";
 /// For v3.00, on Roland's site.
 const MANUAL: &str = "https://static.roland.com/assets/media/pdf/TR-8S_Reference_eng05_W.pdf";
@@ -1412,7 +1429,13 @@ const SCENES: &[Scene] = &[
     }),
 ];
 
-const USAGE: &str = "usage: tr8s-app [FIRMWARE.bin] [--flash BOOT_FLASH_DUMP.bin] [--nor SAMPLE_FLASH_DUMP.bin] [--sd CARD.img|blank:MB] [--ext-in SOUND.wav] [--no-save] [--usb] [--agents]\n       tr8s-app --mcp\n\nKits, patterns and settings you store with WRITE are kept in ~/Library/Application Support/TR-8S Emulator.\n--no-save starts from the files as they are, and keeps nothing.\n--agents lets agents use the app this time, as Settings > General does for good. Their programs start --mcp.";
+/// The version in Cargo.toml. The Makefile adds which build it is: how many commits there were, and the last.
+pub const VERSION: &str = match option_env!("TR8S_VERSION") {
+    Some(version) => version,
+    None => concat!(env!("CARGO_PKG_VERSION"), " (development build)"),
+};
+
+const USAGE: &str = "usage: tr8s-app [FIRMWARE.bin] [--flash BOOT_FLASH_DUMP.bin] [--nor SAMPLE_FLASH_DUMP.bin] [--sd CARD.img|blank:MB] [--ext-in SOUND.wav] [--no-save] [--usb] [--agents]\n       tr8s-app --mcp\n       tr8s-app --version\n\nKits, patterns and settings you store with WRITE are kept in ~/Library/Application Support/TR-8S Emulator.\n--no-save starts from the files as they are, and keeps nothing.\n--agents lets agents use the app this time, as Settings > General does for good. Their programs start --mcp.";
 
 #[derive(Debug, Default, PartialEq)]
 struct Arguments {
@@ -1508,6 +1531,10 @@ fn quit_on_signals(app: AppHandle<App>) {
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     if std::env::args().any(|a| a == "--help" || a == "-h") {
         println!("{USAGE}");
+        return Ok(());
+    }
+    if std::env::args().nth(1).is_some_and(|a| a == "--version" || a == "-V") {
+        println!("tr8s-app {VERSION}");
         return Ok(());
     }
     if std::env::args().nth(1).is_some_and(|a| a == "--mcp") {
@@ -1609,7 +1636,7 @@ pub mod tests {
 
     #[test]
     fn the_guides_are_where_help_looks() {
-        for path in [COMBINATIONS, GUIDE, MUSIC_PROGRAMS, AGENTS, WINDOW, KNOWN_ISSUES] {
+        for path in [COMBINATIONS, GUIDE, MUSIC_PROGRAMS, AGENTS, WINDOW, KNOWN_ISSUES, LICENCE] {
             assert!(guide(path).is_ok(), "{path}");
         }
     }
