@@ -1117,6 +1117,9 @@ fn menus(state: Menu) -> Vec<MenuItem<App>> {
         MenuItem::new("Button Combinations", |s: &mut App, tx| s.read_guide(COMBINATIONS, tx)).id("help-combinations").menu("Help"),
         MenuItem::new("Emulator Guide", |s: &mut App, tx| s.read_guide(GUIDE, tx)).id("help-guide").menu("Help"),
         MenuItem::new("Using a Music Program", |s: &mut App, tx| s.read_guide(MUSIC_PROGRAMS, tx)).id("help-music-programs").menu("Help"),
+        MenuItem::new("Letting Agents Use the Emulator", |s: &mut App, tx| s.read_guide(AGENTS, tx)).id("help-agents").menu("Help"),
+        MenuItem::new("The App's Window and Settings", |s: &mut App, tx| s.read_guide(WINDOW, tx)).id("help-app").menu("Help"),
+        MenuItem::new("Known Issues", |s: &mut App, tx| s.read_guide(KNOWN_ISSUES, tx)).id("help-issues").menu("Help"),
         MenuItem::new("Roland's TR-8S Reference Manual (PDF)", |s: &mut App, tx| {
             if let Err(e) = tx.open_url(MANUAL) {
                 s.say(format!("Can't open the manual: {e}"));
@@ -1133,6 +1136,9 @@ fn menus(state: Menu) -> Vec<MenuItem<App>> {
 const COMBINATIONS: &str = "../docs/key-combinations.md";
 const GUIDE: &str = "../README.md";
 const MUSIC_PROGRAMS: &str = "../docs/usb-sound.md";
+pub const AGENTS: &str = "../docs/agents.md";
+const WINDOW: &str = "README.md";
+const KNOWN_ISSUES: &str = "../docs/known-issues.md";
 /// For v3.00, on Roland's site.
 const MANUAL: &str = "https://static.roland.com/assets/media/pdf/TR-8S_Reference_eng05_W.pdf";
 
@@ -1599,6 +1605,13 @@ pub mod tests {
         app.open(&["/dev/null".into()]);
         assert!(app.run.is_none());
         assert!(app.message.unwrap().0.contains("isn't a TR-8S main image"));
+    }
+
+    #[test]
+    fn the_guides_are_where_help_looks() {
+        for path in [COMBINATIONS, GUIDE, MUSIC_PROGRAMS, AGENTS, WINDOW, KNOWN_ISSUES] {
+            assert!(guide(path).is_ok(), "{path}");
+        }
     }
 
     #[test]

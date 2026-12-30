@@ -153,6 +153,8 @@ DSPM, a seventh DSP, is loaded and checked but not run, because v3.00 gives it n
 | --- | --- |
 | `engine.rs` | The firmware thread, its commands and what it publishes |
 | `panel.rs`, `lcd.rs`, `theme.rs` | The front panel |
+| `hands.rs`, `keys.rs` | What holds each button down, and the keyboard with every combination |
+| `files.rs`, `recent.rs` | The three files a run starts from, and what was opened before |
 | `inspector.rs` | Diagnostics |
 | `settings.rs` | The Settings window, and what the app remembers |
 | `live.rs`, `sound.rs` | Live sound, and playing back a recording |
@@ -160,7 +162,8 @@ DSPM, a seventh DSP, is loaded and checked but not run, because v3.00 gives it n
 | `midi.rs`, `input.rs` | The MIDI IN port, and the Mac's sound input for EXT IN |
 | `usb_device.rs` | Passes USB audio to the sound device in `usb-device` and from it |
 | `agents.rs`, `agents/` | [MCP for agents](agents.md). `bridge.rs` is the program they start, which passes calls to the app over a socket. `tools.rs` is what they can do, on the window's thread |
-| `log.rs` | The log that `--replay` reads |
+| `log.rs`, `report.rs` | The log that `--replay` reads, and the problem report made from it |
+| `awake.rs` | Keeps the Mac awake while the TR-8S plays |
 
 The USB MIDI ports are in the library, in `mac.rs`, because `tr8s usb` uses them too.
 

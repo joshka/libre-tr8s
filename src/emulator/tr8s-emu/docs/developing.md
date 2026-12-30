@@ -145,6 +145,9 @@ cd tr8s-app
 cargo run -- "$IMAGE" --flash "$FLASH" --snap panel.png
 ```
 
+`--size 1080x703` sets the window's size, and `--window settings` with a `settings` scene shows that window. `SCENES` in
+`main.rs` has the names.
+
 Without `--snap` the app plays through the Mac's speakers.
 
 ## Writing down what you find

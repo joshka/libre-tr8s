@@ -1,5 +1,7 @@
 # Let agents use the emulator
 
+In the app, Help > Letting Agents Use the Emulator opens this page.
+
 Programs such as Claude Code and Codex can work the app: press its buttons, read its screen and lights, record what it
 plays, and change its settings. They use the [Model Context Protocol](https://modelcontextprotocol.io) (MCP). **This is off until
 you turn it on.**

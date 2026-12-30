@@ -6,6 +6,7 @@ Runs firmware without a window, for tests, recordings and finding faults. Build 
 ```sh
 tr8s boot FIRMWARE [MS] [options]    # run for MS emulated milliseconds, 1000 if left out, then report
 tr8s usb FIRMWARE [--flash F] [--nor F]    # run at real speed with USB MIDI joined to the Mac, until Control-C
+tr8s bench FIRMWARE [--flash F] [--nor F]   # what live sound costs on this Mac
 ```
 
 `FIRMWARE` is a main image, or an update file such as usbdiag's. `MS` has to come straight
@@ -131,3 +132,14 @@ More can be asked for:
 | `--calls CORE:FROM:TO` | Every call that core makes in those milliseconds, outside interrupts. Slow, and long |
 | `--dsp-trace DSP:FROM:TO[:AT,AT]` | DSP instructions run in those samples, counted from where the WAV starts. Needs `--wav` or `--usb-wav` |
 | `--probe DSP:WORD` | Records one DSP data word, in hex, to `FILE.0.wav`, `FILE.1.wav` and so on. Needs `--wav` |
+
+## Measuring the cost of live sound
+
+`tr8s bench IMAGE --flash … --nor …` says in half a minute what live sound costs, at the app's pace and silently:
+without the DSPs, on one thread and on three. `quality` is what the app would reach. Compare the `Gcycles`, as
+`time` also depends on what else the Mac is doing. `--patterns 1-01,2-12` chooses the patterns and `--ms` how long each plays.
+With `--scan` it plays all 128 stored patterns and lists the most demanding first, in two minutes. Its times are
+rough. With the dump's patterns, 2-12 costs the most. With `--kits` it changes kits while a pattern plays, and says for how long
+that takes more than its share of the time. The `sound` sum stays the same unless the sound changes.
+
+`--crew` with `--live` shares the DSPs among three threads, as the app does. That changes nothing in the sound.

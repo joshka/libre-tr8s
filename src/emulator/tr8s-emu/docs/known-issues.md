@@ -1,5 +1,7 @@
 # Known issues
 
+In the app, Help > Known Issues opens this page.
+
 Things that look wrong when you run the emulator, what causes them, and whether they matter. You don't need to know the
 hardware to read this. Gaps in the sound are listed under [Where the sound stops](hardware.md#where-the-sound-stops), and
 drums that differ from a TR-8S under [Compared with a TR-8S](hardware.md#compared-with-a-tr-8s).
