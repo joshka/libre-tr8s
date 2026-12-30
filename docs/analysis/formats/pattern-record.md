@@ -93,7 +93,7 @@ when it plays, an 80 % chance of playing the sub-steps. Both chances are stored 
 |---|---|---|---|
 | 0–7 | velocity | 1–127 | step on at this velocity; `0` in bits 0–7 ⇒ no step. `0x50` (80) is the default |
 | 8–10 | sub-step | 0–4 | `0` = unset, `1` = flam, `2` = 1/2, `3` = 1/3, `4` = 1/4 |
-| 11–14 | reserved | 0 | always zero in observed data |
+| 11–14 | reserved | 0 | always zero in observed data; the firmware reads bit 11 as part of the sub-step (`0x60055516`), so keep it clear |
 | 15 | ALT | 0/1 | play the instrument's alternate sound (ALT INST) |
 | 16–19 | probability | 0–10 | chance of **not** playing, in 10 % steps: raw `n` plays `(10 − n) × 10` % of the time (`0` = unset, always plays) |
 | 20–23 | sub-probability | 0–9 | same encoding, for the sub-step; only meaningful when a sub-step is set |
