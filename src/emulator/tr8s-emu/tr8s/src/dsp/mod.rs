@@ -49,6 +49,9 @@ pub const SAMPLE_HZ: u64 = 96_000;
 /// How long live sound runs at full pace after a note starts, 5 ms. The programs take 4 to be heard.
 const HURRY: u64 = 480;
 
+/// How far live DSPs may fall behind the ARM cores while those leave them alone: 1 ms.
+const LAZY: u64 = SAMPLE_HZ / 1000;
+
 /// Ramp lengths in milliseconds by code, measured on a SYSTEM-1 to about 1%.
 const RAMP_MS: [u32; 16] = [4, 8, 12, 16, 20, 24, 28, 32, 36, 40, 48, 56, 64, 72, 80, 96];
 
@@ -550,6 +553,12 @@ impl Dsp {
                 i += 1;
             }
         }
+    }
+
+    /// Whether nothing yet depends on the samples up to now. Live DSPs then do more of them at once later, which
+    /// changes nothing in the sound and is much quicker: one at a time can't be shared among threads.
+    pub fn can_wait(&self, now: u64) -> bool {
+        self.audio.live && now < self.next_event() && now / self.cycles_per_sample < self.audio.at + LAZY
     }
 
     pub fn next_event(&self) -> u64 {

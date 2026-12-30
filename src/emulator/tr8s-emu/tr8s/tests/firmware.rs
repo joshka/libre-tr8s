@@ -1330,9 +1330,9 @@ fn skipped_waiting_changes_nothing() {
     press(front::WRITE, "WRITE");
     (0..4).for_each(|_| press(front::ENTER, "ENTER"));
     (0..12).for_each(|n| both(53, "a kit change", &|m| m.encoder(0, n % 3 - 1)));
-    let skipped = a.cpu[0].skipped + a.cpu[1].skipped;
-    assert!(skipped > 10_000, "it left out only {skipped} turns");
-    assert_eq!([b.cpu[0].skipped, b.cpu[1].skipped], [0; 2]);
+    let skipped: [u64; 3] = std::array::from_fn(|kind| a.cpu.iter().map(|c| c.skipped[kind]).sum());
+    assert!(skipped.iter().all(|&n| n > 10_000), "it left out only {skipped:?} turns");
+    assert!(b.cpu.iter().all(|c| c.skipped == [0; 3]));
 }
 
 /// STOP leaves less to hear when samples were left out, and nothing else changes the level.

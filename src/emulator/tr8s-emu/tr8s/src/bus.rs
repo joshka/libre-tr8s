@@ -101,8 +101,11 @@ impl Bus {
         let hw1 = u16::from_le_bytes([self.mem[o], self.mem[o + 1]]);
         let hw2 = if is_wide(hw1) { u16::from_le_bytes([self.mem[o + 2], self.mem[o + 3]]) } else { 0 };
         let mut i = decode(pc, hw1, hw2);
-        if i.op == Op::LdrI && i.len == 2 && crate::skip::waits(&self.mem, o) {
-            i.op = Op::LdrWait;
+        if i.op == Op::LdrI && i.len == 2 {
+            i.ra = crate::skip::kind(&self.mem, o);
+            if i.ra != 0 {
+                i.op = Op::LdrWait;
+            }
         }
         self.cache[o >> 1] = i;
         self.has_code[o >> 8] = true;

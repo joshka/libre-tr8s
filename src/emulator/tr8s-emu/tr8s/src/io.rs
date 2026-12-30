@@ -223,9 +223,13 @@ impl Io {
         let wanted = self.stored(PIN_POLARITY) >> USB_POWER & 1 == 1;
         let masked = self.stored(PIN_MASK) >> USB_POWER & 1 == 1;
         self.set_irq(USB_POWER, high == wanted && !masked);
-        self.poll_dsp();
-        // What was made so far went the way things were until now.
-        [self.dsp.audio.usb.to_computer, self.dsp.audio.usb.from_computer] = self.usb_audio();
+        let usb = self.usb_audio();
+        let set = &self.dsp.audio.usb;
+        if usb != [set.to_computer, set.from_computer] || !self.dsp.can_wait(self.now) {
+            self.poll_dsp();
+            // What was made so far went the way things were until now.
+            [self.dsp.audio.usb.to_computer, self.dsp.audio.usb.from_computer] = usb;
+        }
         let irqs: [(usize, bool); 30] = std::array::from_fn(|n| self.dsp.irqs().nth(n).unwrap());
         for (irq, on) in irqs {
             self.set_irq(irq, on);

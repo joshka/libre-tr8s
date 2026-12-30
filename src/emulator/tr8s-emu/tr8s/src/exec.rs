@@ -197,7 +197,7 @@ impl Cpu {
     }
 
     #[inline(always)]
-    fn exec(&mut self, bus: &mut Bus, i: &Insn) {
+    pub(crate) fn exec(&mut self, bus: &mut Bus, i: &Insn) {
         use Op::*;
         let (rd, rn, rm, ra) = (i.rd as usize & 31, i.rn as usize & 31, i.rm as usize & 31, i.ra as usize & 31);
         macro_rules! r {

@@ -67,9 +67,10 @@ raises interrupt 6 on the other one.
 When both cores are asleep, the clock jumps to the next timer or device event. Each device says when that is with
 `next_event`.
 
-The firmware doesn't sleep while it waits for the last lights to go out over I2C: it looks and counts, over and over.
-With the screen saver on, that is nearly all core 0 does. `skip.rs` recognises the loop by a checksum and works out
-its turns instead of doing them, up to the end of the time slice. The result is the same, which a test checks.
+The firmware often waits without sleeping: it reads a flag over and over, until an interrupt or the other core sets
+it. `skip.rs` recognises such loops, two of them by a checksum, and works out their turns instead of doing them, up to
+the end of the time slice. The result is the same, which a test checks. Without this, the screen saver, starting, and
+changing kits would take more time than there is, and the sound would get rough.
 
 Nothing in the machine reads the Mac's clock. The same files, controls and times give the same run every time, which
 makes `--replay` and most of the tests possible. The app is what holds the machine to real time.
@@ -104,7 +105,8 @@ GPIO pins, the CRC engine and the cycle counter are small enough to live in `io.
 
 The DSPs run at 96,000 samples a second, one sample for every 1,875 CPU cycles. `Dsp::poll` works out how many
 samples are due and runs them. This happens whenever a core touches the DSPs' memory or a device event is due, so
-every write from the firmware lands at the right sample.
+every write from the firmware lands at the right sample. Live DSPs otherwise fall up to 1 ms behind and then do many
+samples at once, as single ones can't be shared among threads.
 
 For each sample, in order:
 

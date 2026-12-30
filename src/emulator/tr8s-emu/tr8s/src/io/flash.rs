@@ -5,6 +5,8 @@
 //! part number isn't known, and the choice only changes which read command is used.
 use std::collections::VecDeque;
 
+/// Where the controller is.
+pub const BASE: u32 = 0x4000_4000;
 /// Changes are noted by blocks of this size.
 pub const BLOCK: usize = 0x1_0000;
 
@@ -145,6 +147,11 @@ impl Controller {
 
     fn receiving(&self) -> bool {
         self.active && RX_ONLY.contains(&self.protocol())
+    }
+
+    /// How many bytes are left if they are sent and received at once, with room in the FIFO.
+    pub fn exchanging(&self) -> u32 {
+        if self.active && self.protocol() == 0 && self.rx.len() < 15 { self.left.unwrap_or(u32::MAX) } else { 0 }
     }
 
     fn release(&mut self) {
