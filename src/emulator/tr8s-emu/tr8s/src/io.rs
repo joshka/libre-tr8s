@@ -8,6 +8,7 @@ pub mod midi;
 pub mod nor;
 pub mod panel;
 pub mod pl080;
+pub mod sd;
 pub mod serial;
 pub mod tempo;
 pub mod timer;
