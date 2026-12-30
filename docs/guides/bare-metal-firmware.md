@@ -67,7 +67,7 @@ by borrowing the stock firmware's own working boot as scaffolding.
 ## 3. The graft-replace ladder
 
 The stock firmware boots to a working panel (the version/splash screen). That working boot is a
-sequence of stages: clocks are already up, then the application turns on board power rails,
+sequence of stages: clocks are already up, then the application sets a group of output pins,
 configures pins, opens the LCD's serial channel, initialises the LCD controller, and draws the
 splash. **Each of those stages is a function call in the stock image.**
 
@@ -106,7 +106,7 @@ name: `app_entry`) is at `0x60000658`; it performs two short delays, then the st
 |------|-----------|----------------|-------------------|--------|
 | A | `0x600006AA` | splash draw | draw `HELLO` after stock bring-up | `HELLO` |
 | B | `0x600006A6` | `0x60000774` (panel/ch7 bring-up) | our LCD channel + controller bring-up | `HELLO` |
-| C | `0x6000066C` | `0x6005059A` (first board rail switch) | our board-rail + channel + controller bring-up | `HELLO` |
+| C | `0x6000066C` | `0x6005059A` (first output-level pin) | our output-pin + channel + controller bring-up | `HELLO` |
 | D | `0x6000013A` | `0x60079762` (kernel hand-off, `B.W`) | **everything** — kernel skipped entirely | `HELLO` |
 | — | `0x60000000` | *(from-scratch image)* | our reset entry + driver | `HELLO` |
 
@@ -116,8 +116,8 @@ What each rung established:
   panel (the stock firmware had already brought everything up). Our *controller* code is correct.
 - **Rung B** — replacing the stock **panel/channel bring-up** (`0x60000774`) with ours: our serial
   channel setup is correct, not just the controller writes.
-- **Rung C** — replacing the stock **board rail switching** (`0x6005059A`) with ours: our code now
-  also turns on the board power/peripheral domains. **This is the rung that found the bug** (below).
+- **Rung C** — replacing the stock **output-pin setup** (`0x6005059A`) with ours: our code now
+  also sets the audio output and trigger pins (table below). **This is the rung that found the bug** (§8).
 - **Rung D** — hooking the reset stub's **hand-off into the kernel** (`0x60079762`): the kernel
   never starts. Only the reset stub's CPU setup ran before our code, and `HELLO` still appeared.
   **No Roland runtime is load-bearing for the panel.** Bare metal is viable.
@@ -129,24 +129,36 @@ What each rung established:
 The two stock stages our code took over, described by address, behaviour, and the registers they
 touch — the facts a from-scratch firmware needs, without the stock program text.
 
-**`board_rail_switch` at `0x6005059A`** — takes `(index, state)`. The application calls it for
-indices 0..6 with `state = 1`. For `state = 1` it writes `0x800` to the selected rail's
-pin-configuration register and **clears** that rail's enable bit in a GPIO control register (for
-`state = 0` it would set the bit). The seven rails, as (config-write, enable-bit-cleared):
+**`output_level_set` at `0x6005059A`** — takes `(index, state)`. It sets the level of one audio
+output jack: `state` 0 is NORMAL and any other value is BOOST or TRIGGER. The application calls it for
+indices 0..6 with `state = 1`. For `state = 1` it writes `0x800` to the selected pin's
+configuration register and **clears** its output bit in a GPIO control register (for `state = 0` it
+sets the bit). The seven pins:
 
-| idx | config register ← `0x800` | enable bit cleared |
-|-----|---------------------------|--------------------|
-| 0 | `0x400266C8` | `0x40026248` bit 14 |
-| 1 | `0x400266CC` | `0x40026248` bit 15 |
-| 2 | `0x400266C4` | `0x40026248` bit 13 |
-| 3 | `0x4002668C` | `0x40026228` bit 11 |
-| 4 | `0x40026680` | `0x40026228` bit 8 |
-| 5 | `0x400267E8` | `0x40026260` bit 10 |
-| 6 | `0x400267EC` | `0x40026260` bit 11 |
+| idx | output | config register ← `0x800` | output bit (low = BOOST or TRIGGER) |
+|-----|--------|---------------------------|-------------------------------------|
+| 0 | MIX OUT | `0x400266C8` | `0x40026248` bit 14 |
+| 1 | ASSIGN OUT 1 | `0x400266CC` | `0x40026248` bit 15 |
+| 2 | ASSIGN OUT 2 | `0x400266C4` | `0x40026248` bit 13 |
+| 3 | ASSIGN OUT 3 | `0x4002668C` | `0x40026228` bit 11 |
+| 4 | ASSIGN OUT 4 | `0x40026680` | `0x40026228` bit 8 |
+| 5 | ASSIGN OUT 5 | `0x400267E8` | `0x40026260` bit 10 |
+| 6 | ASSIGN OUT 6 | `0x400267EC` | `0x40026260` bit 11 |
 
-**`0x600506E2`** — called with argument 0. It sets bit 20 of `0x40026218` and writes `0x800` to
-`0x40026550`. These are the same GPIO controller as the rails; together with `board_rail_switch`
-they are the board's power/peripheral-domain enables.
+The UTILITY output settings call the same routine with the user's choice (`0x60036182` for all seven,
+parameters `0x238` to `0x23E`). NORMAL therefore drives these pins high while the unit runs with its
+display on, so they are unlikely to be what powers the panel. That the pins change an analog
+gain is [inferred].
+
+**`0x600506E2`** — drives the **TRIGGER OUT** jack: argument 1 turns the trigger on (bit 20 of
+`0x40026218` low), and 0 turns it off (bit high). It also writes `0x800` to `0x40026550`. The boot
+calls it with 0, which leaves the trigger off.
+
+**If your firmware makes sound,** the writes below leave all seven outputs at the BOOST or TRIGGER
+level. For NORMAL, set the output bits instead of clearing them.
+
+*Correction:* earlier versions of this page called these pins seven board power rails and a
+peripheral enable. Their function is not yet confirmed by measuring the jacks.
 
 **The reset stub (`reset_entry`) at `0x60000000`**, up to the kernel hand-off we hooked: it runs a
 list of DMA copy/fill transfers that build the kernel image into tightly-coupled memory (not
@@ -163,8 +175,9 @@ facts (what the panel needs), recovered from the stock boot and confirmed on har
 
 1. **Mask interrupts.** We install no vector table of our own and never return, so interrupts are
    masked once at entry.
-2. **Board rails** (`rail_init`, the table in §4): the seven rail writes plus the `0x600506E2`
-   pair. This powers the panel's domain. *This is the step the early blind images lacked.*
+2. **Output pins** (`rail_init`, the table in §4): the seven output-level writes plus the
+   `0x600506E2` pair. *This is the step the early blind images lacked;* why the display needs it is
+   open (§8).
 3. **LCD serial-channel clock gate:** `0x40029504 := 3`. The LCD hangs off serial **channel 7**,
    whose register block is based at `0x40022C00`. This gate must be on before the channel is
    touched.
@@ -278,18 +291,18 @@ static void draw_hello(void)
         lcd_data((uint8_t)*p);
 }
 
-/* Board power / peripheral-domain enables: the stock board_rail_switch(0..6, 1)
- * and 0x600506E2(0) sequence (see the register table in the guide). */
+/* Output-level pins and TRIGGER OUT: the stock output_level_set(0..6, 1) and
+ * 0x600506E2(0) sequence (see the register table in the guide). */
 static void rail_init(void)
 {
-    REG(0x400266C8u) = 0x800u; REG(0x40026248u) &= ~0x00004000u; /* rail 0 */
-    REG(0x400266CCu) = 0x800u; REG(0x40026248u) &= ~0x00008000u; /* rail 1 */
-    REG(0x400266C4u) = 0x800u; REG(0x40026248u) &= ~0x00002000u; /* rail 2 */
-    REG(0x4002668Cu) = 0x800u; REG(0x40026228u) &= ~0x00000800u; /* rail 3 */
-    REG(0x40026680u) = 0x800u; REG(0x40026228u) &= ~0x00000100u; /* rail 4 */
-    REG(0x400267E8u) = 0x800u; REG(0x40026260u) &= ~0x00000400u; /* rail 5 */
-    REG(0x400267ECu) = 0x800u; REG(0x40026260u) &= ~0x00000800u; /* rail 6 */
-    REG(0x40026218u) |= (1u << 20);                              /* 0x600506E2 */
+    REG(0x400266C8u) = 0x800u; REG(0x40026248u) &= ~0x00004000u; /* MIX OUT */
+    REG(0x400266CCu) = 0x800u; REG(0x40026248u) &= ~0x00008000u; /* ASSIGN OUT 1 */
+    REG(0x400266C4u) = 0x800u; REG(0x40026248u) &= ~0x00002000u; /* ASSIGN OUT 2 */
+    REG(0x4002668Cu) = 0x800u; REG(0x40026228u) &= ~0x00000800u; /* ASSIGN OUT 3 */
+    REG(0x40026680u) = 0x800u; REG(0x40026228u) &= ~0x00000100u; /* ASSIGN OUT 4 */
+    REG(0x400267E8u) = 0x800u; REG(0x40026260u) &= ~0x00000400u; /* ASSIGN OUT 5 */
+    REG(0x400267ECu) = 0x800u; REG(0x40026260u) &= ~0x00000800u; /* ASSIGN OUT 6 */
+    REG(0x40026218u) |= (1u << 20);                              /* TRIGGER OUT off */
     REG(0x40026550u) = 0x800u;
     dsb();
 }
@@ -297,7 +310,7 @@ static void rail_init(void)
 void app_main(void)
 {
     irq_off();
-    rail_init();                   /* board power / peripheral domains        */
+    rail_init();                   /* output-level and trigger pins           */
     REG(0x40029504u) = 0x3u;       /* channel-7 serial clock gate             */
     REG(0x40028210u) = 0xB6u;      /* channel-7 DMA request-mux               */
     dsb();
@@ -403,7 +416,7 @@ modify Roland's own* encrypted image — a different activity, out of scope here
 
 The earlier belief that a plaintext image "would be decrypted into garbage and never boot" was
 wrong: the keyless loads that failed early on failed for the same reason the encrypted ones did —
-they were missing the board-rail stage (§8) — not because of the crypto-control word.
+they were missing the output-pin stage (§8) — not because of the crypto-control word.
 
 Two safety habits are built into the firmware itself:
 
@@ -415,18 +428,21 @@ Two safety habits are built into the firmware itself:
 
 ## 8. The bug, and why it hid for thirteen flashes
 
-The thing the early blind images were missing was **`rail_init`** — the board power/peripheral
-domain enables (§4). The LCD controller writes, the serial-channel setup, and the pin multiplexing
-were all correct from early on; we had even confirmed them on a warm (stock-booted) unit, where
-they drove the panel. But on a cold boot the panel's power domain was never enabled, so none of the
-correct downstream writes reached a powered panel — a dark screen that looked identical to "code
-never ran."
+The thing the early blind images were missing was **`rail_init`** — the output-pin writes (§4). The
+LCD controller writes, the serial-channel setup, and the pin multiplexing were all correct from
+early on; we had even confirmed them on a warm (stock-booted) unit, where they drove the panel. But
+on a cold boot the screen stayed dark, which looked identical to "code never ran."
 
-We only learned that stage existed at **rung C**, when replacing the stock `board_rail_switch`
-calls with our own was the change that kept `HELLO` on the screen. A warm unit hid the bug (the
-domain was already on); a blind cold flash could not point at it (one dark-screen bit for every
-possible cause at once). The ladder is what turned "it's dark" into "the rail stage is the one you
-are missing."
+Earlier versions of this page explained this as a panel power domain that was never enabled. These
+pins set the audio output levels and the TRIGGER OUT jack, so that explanation is unlikely, and
+**why this step made the difference is open.** Adding the writes back one at a time on a cold boot
+would show which one matters, or whether the added time does.
+
+We only learned that stage existed at **rung C**, when replacing the stock `output_level_set` calls
+with our own was the change that kept `HELLO` on the screen. A warm unit hid the bug (the stock boot
+had already done this step); a blind cold flash could not point at it (one dark-screen bit for every
+possible cause at once). The ladder is what turned "it's dark" into "this stage is the one you are
+missing."
 
 ## 9. Where this goes
 

@@ -25,7 +25,7 @@ evidence lives.
   100%-own bare-metal image was confirmed on hardware to boot **both** as a plaintext (keyless)
   container — descriptor crypto-control word zero, loaded directly with no decryption — **and**
   encrypted. The early blank keyless flashes failed for the same reason the encrypted ones did (a
-  missing board-power/rail bring-up stage), not because of the crypto word. So running your own
+  missing output-pin bring-up stage), not because of the crypto word. So running your own
   firmware needs no decryption key; the key is only relevant to *reading/modifying Roland's* stock
   image.
   Evidence: [Writing a bare-metal firmware](../guides/bare-metal-firmware.md),
@@ -36,7 +36,7 @@ evidence lives.
   *bring-up wrong*. Resolved by the graft-replace ladder (hook the stock boot progressively earlier,
   each rung handing one more stage to our code with the screen as oracle): our code was shown to run
   and drive the LCD even with the kernel hand-off skipped entirely, and then as a standalone image
-  entered at `0x60000000`. The missing piece was the board-rail bring-up stage, not the ability to
+  entered at `0x60000000`. The missing piece was the output-pin bring-up stage, not the ability to
   execute. Evidence: [Writing a bare-metal firmware](../guides/bare-metal-firmware.md).
 
 - **Section entry `+0x10` is a COUNT, not a type tag.** The values `0x17`/`0x13`/`0x27` once
