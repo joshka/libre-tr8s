@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use tr8s_emu::card::{Card, Shared};
 use tr8s_emu::front;
 use tr8s_emu::memory::{Memory, sum_of};
-use tr8s_emu::io::triggers::Pulse;
+use tr8s_emu::io::{crc32, triggers::Pulse};
 use tr8s_emu::machine::{Machine, V300_SHA256, flash_for};
 
 const IMAGE: &str = "firmware.bin";
@@ -636,6 +636,19 @@ impl Fat {
         Some(found)
     }
 
+    fn read(&self, path: &str) -> Vec<u8> {
+        let (mut cluster, size) = self.find(path).unwrap_or_else(|| panic!("no {path}"));
+        let mut card = self.card.lock().unwrap();
+        let mut bytes = vec![];
+        while bytes.len() < size as usize {
+            bytes.extend((self.at(cluster)..self.at(cluster + 1)).flat_map(|n| card.read(n)));
+            let entry = 2 * (cluster as usize % 256);
+            cluster = u16::from_le_bytes(card.read(self.fat + cluster / 256)[entry..entry + 2].try_into().unwrap()) as u32;
+        }
+        bytes.truncate(size as usize);
+        bytes
+    }
+
     /// Puts a file of up to 256 clusters where the first copy of the table has a free block of entries.
     fn add(&self, dir: &str, name: &[u8; 11], bytes: &[u8]) {
         let mut card = self.card.lock().unwrap();
@@ -712,6 +725,12 @@ fn a_card_can_be_formatted_and_a_sample_imported_from_it() {
     let at = store.windows(probe.len()).position(|w| w == probe).expect("the sound in the sample flash");
     println!("the sound is at {:x}", at - 4000);
     assert!(store[at - 4000..].starts_with(&sound));
+    // Where docs/memory-formats.md says: the first place for the user's samples, and records 624 of the two lists.
+    let flash = &m.bus.io.qspi.flash.data;
+    assert_eq!(at - 4000, 0xd0_0000);
+    assert_eq!(&flash[0xd3_0020 + 624 * 0x24..][..0x12], b"TEST\0\0\0\0\0\0\0\0\0\0\0\0\0\x02");
+    let words: Vec<u32> = flash[0xd4_0020 + 624 * 0x40..][..0x20].chunks(4).map(|b| u32::from_le_bytes(b.try_into().unwrap())).collect();
+    assert_eq!(words, [0xd0_0000, 0xd0_0000, 44100, 0, 22049, 22049, 44100, 0x1201]);
 
     // It is kept, and so is the firmware's list with it.
     let mut memory = Memory::new([0; 32], [0; 32]);
@@ -721,6 +740,102 @@ fn a_card_can_be_formatted_and_a_sample_imported_from_it() {
     tap(&mut m, front::SAMPLE);
     run(&mut m, 500);
     println!("{}", screen(&m));
+}
+
+/// The firmware's debug menu writes every kit to the card as text, a column for each setting. In these kits each byte is
+/// 0 or 1: kit `n` holds bit `n` of the byte's own offset, so the numbers down a column say where the setting is.
+#[test]
+fn kit_settings_are_where_the_page_says() {
+    let Some(card) = formatted() else { return };
+    let mut m = machine(false).unwrap();
+    let store = &mut m.bus.io.qspi.flash.data[0xd0_0000..][..0x20 + 128 * 0x520];
+    for (kit, record) in store[0x20..].chunks_mut(0x520).take(11).enumerate() {
+        for (at, byte) in record.iter_mut().enumerate().skip(0x10) {
+            *byte = (at >> kit & 1) as u8;
+        }
+    }
+    let sum = crc32(&store[0x20..]);
+    store[0x10..0x14].copy_from_slice(&sum.to_le_bytes());
+    let sum = crc32(&store[4..0x20]);
+    store[..4].copy_from_slice(&sum.to_le_bytes());
+
+    m.insert_card(Some(card.clone()));
+    run(&mut m, 3500);
+    tap(&mut m, front::UTILITY);
+    find(&mut m, "Version ");
+    tap(&mut m, front::ENTER);
+    run(&mut m, 500);
+    let pad = |n: u8| front::STEP + n - 1;
+    m.button(front::SHIFT, true);
+    run(&mut m, 200);
+    for n in [1, 10, 10, 4] {
+        tap(&mut m, pad(n));
+        run(&mut m, 100);
+    }
+    m.button(front::SHIFT, false);
+    run(&mut m, 2500);
+    m.button(front::SHIFT, true);
+    run(&mut m, 100);
+    m.button(pad(1), true);
+    run(&mut m, 100);
+    tap(&mut m, front::ENTER);
+    m.button(pad(1), false);
+    m.button(front::SHIFT, false);
+    run(&mut m, 500);
+    assert!(screen(&m).contains("DEBUG MENU"), "{}", screen(&m));
+    tap(&mut m, front::ENTER);
+    run(&mut m, 500);
+    find(&mut m, "KIT");
+    ask(&mut m);
+    confirm(&mut m, 20_000);
+
+    let text = Fat::new(&card).read("ROLAND/TR-8S/DUMP/KIT/TR8S_KIT.TSV");
+    let text = String::from_utf8_lossy(&text);
+    let rows: Vec<Vec<&str>> = text.lines().take(12).map(|l| l.split('\t').collect()).collect();
+    // `ON (1)`, `1` or, for settings of more bytes, one number for all of them. The lowest byte is what counts.
+    let bit = |cell: &str| {
+        let number = cell.rsplit('(').next().unwrap().trim_end_matches(')');
+        number.parse::<u32>().map(|n| n as usize & 1)
+    };
+    let at = |name: &str| {
+        let column = rows[0].iter().position(|c| *c == name).unwrap_or_else(|| panic!("no {name}"));
+        (0..11).map(|kit| bit(rows[kit + 1][column]).unwrap_or_else(|_| panic!("{name}: {}", rows[kit + 1][column])) << kit).sum::<usize>()
+    };
+    for (name, offset) in [
+        ("CMN:Level", 0x10),
+        ("CMN:Group(Master)", 0x11),
+        ("CMN:Group(Slave)", 0x12),
+        ("CMN:INST GROUP(BD)", 0x14),
+        ("CMN:BD", 0x2a),
+        ("REV:Type", 0x44),
+        ("REV:Density", 0x4a),
+        ("DLY:Type", 0x6c),
+        ("DLY:Reverb Send", 0x80),
+        ("MFX:Type", 0xa0),
+        ("MFX:Sw", 0xa1),
+        ("MFX:Ctrl", 0xb4),
+        ("MFX:PRM23", 0xcc),
+        ("EXT_IN:SideChnSrc", 0xd0),
+        ("EXT_IN:DelaySend", 0xd6),
+        ("LFO:Waveform", 0xf8),
+        ("LFO:Tempo Sync", 0xfa),
+        ("CTRL:Sel", 0x11c),
+        ("CTRL:User1", 0x11d),
+        ("CTRL:User4", 0x13e),
+        ("OUT:BD", 0x16c),
+        ("OUT:EXT IN", 0x177),
+        ("REF:BD", 0x178),
+        ("REF:RC", 0x182),
+        ("INST_01:Tune", 0x186),
+        ("INST_01:CATEGORY LOCK", 0x190),
+        ("INST_01:PARAM00", 0x1a0),
+        ("INST_11:PARAM23", 0x3bf),
+        ("INST_FX_01:Type", 0x3c0),
+        ("INST_FX_01:PRM00", 0x3c5),
+        ("INST_FX_11:PRM23", 0x51c),
+    ] {
+        assert_eq!(at(name), offset, "{name}: {:x}", at(name));
+    }
 }
 
 /// The machine switched off and on again, with only `memory` kept.

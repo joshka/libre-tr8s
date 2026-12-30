@@ -60,6 +60,8 @@ The header is eight 32-bit words: a CRC-32 of the rest of the header, the number
 a CRC-32 of the data, `STRG`, a flag, and the tag (**confirmed**). A save rewrites the 64 KB blocks that changed, then
 the first block for its header.
 
+What the records hold is in [Kits, samples and memory dumps](memory-formats.md).
+
 Unless all five are valid, v3.00 says “Sys Mem Damaged!” at every start (**confirmed**). `tr8s/src/empty.rs` makes five
 valid ones for a run without a dump, so it starts without that message:
 `the_empty_memory_starts_without_a_complaint_and_plays`.
