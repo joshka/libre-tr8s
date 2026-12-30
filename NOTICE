@@ -4,4 +4,7 @@ Copyright (c) 2026 @marekstodolny and contributors, maintainers of libre-tr8s
 Community Right-to-Repair documentation and tools for the Roland TR-8S. Not affiliated with
 Roland Corporation. Roland and TR-8S are trademarks of their respective owners.
 
+src/emulator/tr8s-emu/ is MIT-licensed: Copyright (c) 2026 Josh McKinney. Its sound DSP code includes
+parts of roland-plugout-reveng, by Emilio Norrmann, also MIT.
+
 Licensing is described in LICENSE. Keep this notice with copies and derivative works.

@@ -7,6 +7,12 @@ path-by-path mapping is in REUSE.toml.
   All code: firmware (src/cfw/), DSP toolkit, tools, emulator, formats, analysis, repo tooling
       GPL-3.0-or-later    LICENSES/GPL-3.0-or-later.txt
 
+  The TR-8S emulator in src/emulator/tr8s-emu/, code and documentation: an exception to the two
+  areas above
+      MIT                 LICENSES/MIT.txt, with the copyright notices in
+                          src/emulator/tr8s-emu/LICENSE and
+                          src/emulator/tr8s-emu/tr8s/src/dsp/LICENSE-roland-plugout-reveng
+
   Reserved - applied per file only when it combines differently-licensed kernel code
   (for example uT-Kernel under the T-License):
       MPL-2.0             LICENSES/MPL-2.0.txt
