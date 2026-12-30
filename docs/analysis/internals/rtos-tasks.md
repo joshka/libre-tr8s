@@ -44,7 +44,7 @@ tasks, sorted by priority (highest first): [observed, T16]
 | SendDT1 | 19 | 0x400 | SysEx DT1 bulk / parameter send |
 | MidWDog | 20 | 0x400 | MIDI watchdog / active-sensing timeout |
 | QSPIDlyP | 22 | 0x400 | QSPI flash delayed-program writer |
-| ProcQ | 23 | 0x1000 | processing / command-queue worker |
+| ProcQ | 23 | 0x1000 | processing / command-queue worker; probably never created (see below) |
 | UhMscWrp | 23 | 0x800 | USB-host mass-storage wrapper (thumb drive) |
 | SDdet | 23 | 0x400 | SD-card insert / remove detect |
 | PrmStrg | 24 | 0x2000 | parameter storage (save to flash / SD) |
@@ -52,10 +52,28 @@ tasks, sorted by priority (highest first): [observed, T16]
 | Idle | 26 | 0x200 | idle task |
 | Vpx | 28 | 0xC00 | uncertain (voice / metering?) — name not self-explaining |
 
+**ProcQ** has a create routine (`0x60001B4A`), but no direct call or stored pointer to it was found
+in the image, so it probably never runs. A computed address could escape that search. [inferred]
+
 Beyond these there are: one **lazy on-demand worker** (priority 31, created only when its id
 slot is empty); and **five unnamed C++ "Thread" workers** created through a generic wrapper
-(priorities 26–29, no names because the create attribute omits the name) whose purposes were not
-identified within the bounded pass. The total is about 26 application tasks. [observed, T16]
+(priorities 26–29, no names because the create attribute omits the name). The total is about 26
+application tasks. [observed, T16]
+
+### The unnamed workers run USB storage mode
+
+All six are created on one path: the switch to USB storage mode (`0x60047FF8`), which unmounts the SD
+card and then starts the USB mass-storage device (`0x60046E62`). No other way to create them was found,
+so they probably don't exist in normal use. [observed; the last part is inferred]
+
+| Entry | Priority | Created at | Purpose |
+|---|---:|---|---|
+| `0x60075026` | 26 | `0x6007526C` | USB device stack: finishes completed transfers [inferred] |
+| `0x600775B8` | 27 | `0x6007526C` | USB device stack: dispatches controller events [inferred] |
+| `0x6005904C` | 28 | `0x60058EE0` | mass storage: handles reset and endpoint events [inferred] |
+| `0x600692E4` | 28 | `0x6006934E` | USB device stack: handles queued requests, including start and stop [inferred] |
+| `0x6006A78C` | 29 | `0x60058EE0` | mass storage: receives commands and answers with the standard `USBS` status block [observed] |
+| `0x6005A4E0` | 31 | `0x6005A55A` | the lazy worker: runs the connect and disconnect callbacks [inferred] |
 
 ## Where audio runs — no dedicated audio task
 
@@ -106,5 +124,5 @@ StepSeq (8) > SeqDisp (9) > Param (10) > Panel (18) > … > Idle (26). [observed
   event-flag-driven — blocks on `tk_wai_flg` and dispatches on the returned bits — not a polling
   super-loop.
 - **Inferred:** audio rendering runs in the DMA IRQ path (the specific handler was not located);
-  Vpx's purpose; the unnamed Thread workers' purposes.
-- **Unknown:** the exact global boot call sequence; several unnamed workers' roles.
+  Vpx's purpose; that ProcQ is never created; most of the storage-mode workers' individual roles.
+- **Unknown:** the exact global boot call sequence.
