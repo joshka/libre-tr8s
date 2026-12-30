@@ -31,25 +31,34 @@ zlib/PKZIP polynomial and convention); you can reproduce every stored CRC with
 | `0x08` | 4 | section count | number of entries that follow (6 for `.t8p`) |
 | `0x0C` | 4 | reserved | `0` |
 | `0x10` | 16 | name field | space-padded; unused by the parser in practice |
-| `0x20` | 12 | firmware id constant | a fixed per-firmware constant (see below) |
+| `0x20` | 12 | unit id | unique ID of the panel chip in the unit that wrote the file (see below) |
 | `0x2C` | 12 | reserved | `0` |
 | `0x38` | 4 | CRC-32 of the entry table | over the concatenated section entries at `0x40…` |
 | `0x3C` | 4 | CRC-32 of the header | over `header[0x00:0x3C]` (the 60 bytes before it) |
 
-### The firmware id constant at `0x20..0x2B`
+### The unit id at `0x20..0x2B`
 
-These twelve bytes are a **fixed constant for a given firmware version**, not a timestamp,
-serial number or per-file nonce. Across many independent exports from the same firmware (v3.00)
-— different sizes, different content, made on different days — the value is byte-for-byte
-identical. It also is not derivable as a hash or checksum of any part of the file. Treat it as an
-opaque, version-tied identifier.
+**These twelve bytes identify the unit that wrote the file.** They are the 96-bit unique ID that ST
+programs into every STM32, read from the panel chip. Addresses are for v3.00; read in the code, not
+yet compared between two units.
 
-It sits *inside* the range covered by the header CRC at `0x3C`, so you must write the correct
-constant before sealing that CRC, but nothing else in the format interprets it. A matching backup
-container (`TR8S` magic) carries a *different* 12-byte constant in the same position, and the two
-share a nibble structure — consistent with a firmware/format identifier rather than random data.
-If you are writing files for a different firmware version, capture the constant from a real export
-of that version; it should be treated as unknown until then.
+1. The panel chip reads its ID from `0x1FFF7590` (panel firmware `0x080041FE`) and sends it to CORE0
+   as 24 messages of 4 bits each, with status byte `E0`.
+2. CORE0 collects them into three words at `0x6025C3F8` (`0x60004418`).
+3. The header writer (`0x6000CD7E`) copies those words to `0x20`. Backups, pattern exports and kit
+   exports all use this routine.
+
+So every file from one unit carries the same value, whatever the content or date, and another unit's
+files carry a different one. It is not the serial number printed on the unit.
+
+**Before sharing an export or backup**, set these bytes to zero and recompute the header CRC at
+`0x3C`. The import code never reads the value, and accepts zeros in emulation (see
+[import-path.md](../internals/import-path.md)); this has not been tried on a unit. Files with user
+samples may repeat the value in each `PCMT` record (see
+[kit-tone-pcmt-records.md](kit-tone-pcmt-records.md)).
+
+> **Correction.** Earlier versions of this page called this a constant of the firmware version,
+> because exports made on the same firmware matched.
 
 > **Superseded note.** Earlier drafts treated the per-entry word at `+0x10` (below) as an
 > export-"mode"/type tag (`0x17`/`0x13`/`0x27`). That reading is **retracted**: those numbers were
@@ -113,5 +122,5 @@ To verify a file:
 6. Payload of entry `n` begins right after the previous payload; its length is `count * stride`.
 
 To write a file, build the payloads first, fill each entry's `size`/`count`/`stride` and the two
-CRCs, concatenate the entries and compute `0x38`, then write the header's firmware-id constant and
+CRCs, concatenate the entries and compute `0x38`, then write the header's unit id and
 compute `0x3C` last.

@@ -103,7 +103,7 @@ evidence lives.
 
 - **PCMT `+0x20` — `TONE_ID`×4 is primary; the header-constant overlap is noted.** The catalog
   names `+0x20..0x2F` as four `TONE_ID` words; the raw bytes have also been observed to equal
-  the container's 12-byte header-id constant plus a small counter. Same bytes; `TONE_ID` is the
+  the container's 12-byte unit id plus a small counter. Same bytes; `TONE_ID` is the
   clearer semantic and is primary, with the overlap recorded so a dump is not surprising.
   Evidence: [kit-tone-pcmt-records.md](formats/kit-tone-pcmt-records.md).
 
@@ -350,19 +350,14 @@ These are genuinely unresolved and were not forced to a conclusion.
   *What would narrow it:* a BMC/ESC2 register map for the latch bits.
   See [architecture.md](../concepts/architecture.md), [sysex.md](internals/sysex.md).
 
-- **The 12-byte `+0x20` "id" field across containers — related forms, algorithm unresolved.**
-  Three containers carry a 12-byte field at header `+0x20`: in an export `.t8p` it is a *fixed*
-  per-firmware constant; in a PCMT record a same-width field overlaps that constant plus a small
-  counter; in the **init / parameter (`.tr8s`) file** the field instead *varies* exactly when the
-  preset data changes, and its derivation has not been reproduced. Whether these are the same
-  mechanism, and whether the device enforces the init-file value (versus keeping it only as a
-  fingerprint), is open.
-  *What would settle it:* derive the init-file value from the section bytes (identify the
-  hash/checksum), and test on hardware whether a wrong value is rejected. The enforcement half is
-  now directly testable with a live memory write over SysEx (see
-  [SysEx round-trip](internals/sysex-live-roundtrip.md)): write a wrong value into the loaded
-  structure and observe whether the unit rejects or ignores it.
-  See [init-param.md](formats/init-param.md), [t8p-container.md](formats/t8p-container.md),
+- **The 12-byte `+0x20` id field — what it is has been answered; two parts are open.** It is the unique
+  ID of the panel chip in the unit that wrote the file, so it identifies that unit in every export and
+  backup (see [t8p-container.md](formats/t8p-container.md)). In `PCMT` records the same value appears
+  with a small counter added.
+  *Still open:* whether the updater checks the value in the init file, and whether an import on a real
+  unit works with the header and `TONE_ID` values zeroed.
+  *What would settle it:* zero them in an export with user samples, recompute the CRCs, and import it.
+  See [init-param.md](formats/init-param.md),
   [kit-tone-pcmt-records.md](formats/kit-tone-pcmt-records.md).
 
 ### Roadmap: things to try next

@@ -46,13 +46,13 @@ region the application maps at start-up.
 ## Does anything read the container header? (inferred: no)
 
 Searches of the whole image for the container's base address and for the address of the
-12-byte fingerprint at header offset `0x20` found **no references**. The only reference into the
+12-byte unit id at header offset `0x20` found **no references**. The only reference into the
 header region is one literal pointing at the header's name field, used by a very small function.
 
 **Inferred:** the running application addresses section data directly and does not parse the
-header, so the fingerprint is very unlikely to be checked at load time. It may still be checked
+header, so the unit id is very unlikely to be checked at load time. It may still be checked
 by the updater, which is ROM code outside this image; that part is unknown. See
-[Open questions](../open-questions.md) for the fingerprint's open algorithm.
+[init-param.md](../formats/init-param.md) for what the value is.
 
 ## Do updates overwrite user kits?
 

@@ -74,7 +74,8 @@ rather than partially applied.
 
 - Because the engine is shared, the CRC rules in [t8p-container.md](t8p-container.md) apply
   unchanged: standard CRC-32, two header CRCs, per-entry and per-payload CRCs.
-- The backup's own 12-byte header-id constant at `0x20..0x2B` differs from the `.t8p` one but is
-  likewise a fixed per-firmware value; see the note in [t8p-container.md](t8p-container.md).
+- The 12 bytes at `0x20..0x2B` identify the unit that wrote the backup, and are written by the same
+  routine as in a `.t8p`. A backup and an export with different values came from different units, or
+  one is the factory data. See [t8p-container.md](t8p-container.md) before sharing a backup.
 - To round-trip a backup, you only need the header/entry CRC machinery plus the five record
   layouts; no sample audio or name table is involved.

@@ -124,8 +124,8 @@ noted so you are not surprised to see the field consumed whole on the wave path.
 ### Cross-source note on `+0x20`
 
 The parameter catalog names `+0x20..0x2F` as four `TONE_ID` words. Separately, the raw bytes of
-this region in real exports have been observed to equal the 12-byte firmware-id constant from the
-container header (see [t8p-container.md](t8p-container.md)) plus a small counter. These two
-readings describe the **same bytes**; the catalog field name (`TONE_ID`) is the authoritative
-semantic, and the header-constant resemblance is noted here only so you are not surprised to see
-those bytes when dumping an export.
+this region in real exports have been observed to equal the 12-byte unit id from the container header
+(see [t8p-container.md](t8p-container.md)) plus a small counter. These two readings describe the
+**same bytes**; the catalog field name (`TONE_ID`) is the authoritative semantic. It follows that a
+sample's record can identify the unit too, so zeroing the header alone may not be enough before
+sharing an export. Whether the firmware needs `TONE_ID` to be unique is not known.
