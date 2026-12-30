@@ -7,16 +7,35 @@ sounds, presets or keys are here.
 - `tr8s-app/`: a Mac app around it, showing the front panel. Uses [Rune](https://github.com/anomalyco/rune).
 - `usb-device/`: a Mac sound device that carries the emulator's [live USB audio](#live-usb-audio) both ways.
 
+## What you can do with it
+
+- **Play it.** The whole front panel works, by mouse or [keyboard](#keyboard), with every [button combination](docs/key-combinations.md)
+  in Roland's manual, [live sound](#sound), lights and screen.
+- **Keep your work.** What you store with WRITE is there [the next time](#saving). Your firmware and dumps are never changed.
+- **Connect it.** [MIDI in](#midi-in), [USB MIDI](#usb) both ways, and [USB audio](docs/usb-sound.md) with a channel for each drum,
+  to and from a music program.
+- **Feed it.** A WAV file or the Mac's sound input goes into [EXT IN](#ext-in), and samples and backups go through an
+  [SD card](#sd-card) image.
+- **Record it.** Save [what you hear](#sound) as a WAV file, or render it exactly with the [`tr8s` command](docs/command-line.md).
+- **Let an agent work it.** Claude Code, Codex and others can use the app [over MCP](docs/agents.md), once you allow it.
+- **Look inside.** The app's inspector, a log that can be replayed, and [tools for firmware work](docs/developing.md). It also runs
+  [usbdiag](#usbdiag).
+
+## Guides
+
+The app's Help menu opens those marked *.
+
 | Page | For |
 | --- | --- |
-| This page | Using the emulator: [start](#start), [MIDI](#midi-in), [EXT IN](#ext-in), [saving](#saving), [SD card](#sd-card), [USB](#usb), [usbdiag](#usbdiag) |
-| [The app](tr8s-app/README.md) | Finding your way around the window, and its options |
-| [Sound to and from a music program](docs/usb-sound.md) | Recording the TR-8S in Ableton Live or another program, and playing into it |
-| [Let agents use the emulator](docs/agents.md) | Having Claude Code, Codex or another MCP program work the app |
+| This page * | Using the emulator |
+| [The app](tr8s-app/README.md) * | Finding your way around the window, its settings and its options |
+| [Buttons to press together](docs/key-combinations.md) * | Every combination, by keyboard and by mouse |
+| [Sound to and from a music program](docs/usb-sound.md) * | Recording the TR-8S in Ableton Live or another program, and playing into it |
+| [Let agents use the emulator](docs/agents.md) * | Setting up Claude Code, Codex or another MCP program, and what it may do |
+| [Known issues](docs/known-issues.md) * | What looks wrong, why, and whether it matters |
 | [The `tr8s` command](docs/command-line.md) | Every option, control name and line of the report |
 | [How it works](docs/architecture.md) | The parts, timing, memory, sound, and what isn't real |
 | [Debugging and extending](docs/developing.md) | Tests, finding a fault, adding a device or instruction |
-| [Known issues](docs/known-issues.md) | What looks wrong, why, and whether it matters |
 | [Hardware notes](docs/hardware.md) | What we learned about the TR-8S itself |
 
 The app needs macOS. The `tr8s` command is developed on a Mac with Apple silicon, where the DSPs run as native code. Elsewhere
@@ -49,8 +68,8 @@ and never written back; what you store on the TR-8S goes to [a file of its own](
 ### Keyboard
 
 Every control shows its key on a yellow label. The keyboard in the toolbar, View > Show Keys or ⌘K turns the
-labels on and off, and the app remembers which. The Help menu has the same switch, this guide, the list of
-combinations and Roland's manual. They follow a US keyboard.
+labels on and off, and the app remembers which. The Help menu has the same switch, the guides
+and Roland's manual. They follow a US keyboard.
 
 | Key | Control |
 | --- | --- |
@@ -97,6 +116,12 @@ Help > Save Problem Report… saves a text file for whoever is to look into it. 
 the app's log: the controls moved, MIDI notes received, what the display showed, how the sound kept up, and the kind
 of Mac. It has no firmware, kits or sounds. Nothing is sent by itself. [Finding a
 fault](docs/developing.md#finding-a-fault) says how to use one.
+
+### Agents
+
+Claude Code, Codex and other programs that use MCP can work the app: buttons, knobs, screen, settings, files and
+recordings. This is off until you turn on Settings > General > Let agents use the emulator, which also has the
+command that sets each one up. [Let agents use the emulator](docs/agents.md) says what they can do and what to know first.
 
 ### What runs and what is modelled
 
@@ -212,15 +237,10 @@ tr8s boot IMAGE 9000 --flash … --nor … --sd blank:2048 --sd-save card.img --
 The app takes `--sd` too. It logs which card went in, but a replay starts from the image as it is then,
 without changes made since.
 
-The app logs every run, with each control it was given, to `~/Library/Logs/TR-8S Emulator.log`.
-`tr8s boot IMAGE MS --replay LOG` does the last run over, to find a fault again.
+### Trigger outputs
 
-`tr8s boot … --triggers` lists each trigger pulse with its jack, start and length. The six ASSIGN OUT jacks
-are fed by the DSPs, so for those add `--wav`, and start it well before the notes. In the app, the
-inspector's MIDI tab counts the pulses; ASSIGN OUT needs sound on.
-
-`tr8s boot … --wav out.wav --dsp-trace 1:46340:46350:2452,247a` lists what DSP1 does at those addresses in
-those samples, counted from where the WAV starts.
+The app plays no trigger pulses, but the inspector's MIDI tab counts them for each jack. The six ASSIGN OUT jacks need sound on, as the
+DSPs feed them. `tr8s boot … --triggers` lists each pulse with its start and length.
 
 ### USB
 
@@ -292,28 +312,11 @@ Always give `--port`: without it the tool takes the first port called usbdiag, w
 because of the limit on SysEx. What usbdiag reads is the emulator's: a register without a model gives what was
 last written to it. `nor` and `nordump` read the `--nor` dump, and `ff` where there is none.
 
-Tests: `cargo test --release` in each folder. Those needing firmware say `SKIPPED` if it is missing.
-A full backup and restore takes over a minute, so it runs only when asked:
-`cargo test --release backup -- --ignored`.
-
-`tr8s/src/dsp` ports parts of [roland-plugout-reveng](https://github.com/enorrmann/roland-plugout-reveng)
-(MIT); its licence is beside the code. On Apple silicon the DSP programs are translated to native code,
-which a test compares with the interpreter bit for bit. `--no-jit` turns that off. Live sound uses a
-faster version that isn't exact in the last bits; `--live` and `--pace 0.5` give that to a WAV file. `--crew`
-shares it among three threads, which changes nothing in the sound.
-
-`tr8s bench IMAGE --flash … --nor …` says in half a minute what live sound costs, at the app's pace and silently:
-without the DSPs, on one thread and on three. `quality` is what the app would reach. Compare the `Gcycles`, as
-`time` also depends on what else the Mac is doing. `--patterns 1-01,2-12` chooses the patterns and `--ms` how long each plays.
-With `--scan` it plays all 128 stored patterns and lists the most demanding first, in two minutes. Its times are
-rough. With the dump's patterns, 2-12 costs the most. With `--kits` it changes kits while a pattern plays, and says for how long
-that takes more than its share of the time. The `sound` sum stays the same unless the sound changes.
-
 ## Licence
 
 [MIT](LICENSE). That covers our emulator and its
-documentation, and gives no rights in Roland's firmware, sounds, manuals or trademarks. `tr8s/src/dsp` includes code by Emilio
-Norrmann, under [the same licence](tr8s/src/dsp/LICENSE-roland-plugout-reveng).
+documentation, and gives no rights in Roland's firmware, sounds, manuals or trademarks. `tr8s/src/dsp` ports parts
+of Emilio Norrmann's [roland-plugout-reveng](https://github.com/enorrmann/roland-plugout-reveng), under [the same licence](tr8s/src/dsp/LICENSE-roland-plugout-reveng).
 
 This is an independent project, not connected with or endorsed by Roland. TR-8S and Roland are Roland's trademarks, used here
 only to say what the emulator is for.

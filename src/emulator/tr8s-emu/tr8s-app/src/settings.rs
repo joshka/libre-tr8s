@@ -204,7 +204,7 @@ fn agents(app: &App, ui: Ui) -> Vec<El> {
                 s.say("Copied. Run it once in a terminal, then start a new session there.");
             })
         };
-        let buttons = row().gap(8.0).child(copy("Claude Code", "claude")).child(copy("Codex", "codex"));
+        let buttons = row().gap(8.0).child(copy("Claude Code", "claude")).child(copy("Codex", "codex")).child(button(ui, "Guide", false, |s: &mut App, tx| s.read_guide(crate::AGENTS, tx)));
         lines.push(line(ui, "Copy the command that adds it", &here, Some(buttons)));
     }
     lines

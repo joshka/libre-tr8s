@@ -29,11 +29,12 @@ const MOST_STEPS: usize = 500;
 const MOST_READ: u64 = 4096;
 const MOST_MIDI: usize = 1024;
 
-const GUIDES: [(&str, &str, &str); 5] = [
+const GUIDES: [(&str, &str, &str); 6] = [
     ("combinations", "every function that takes two buttons together, from Roland's manual", include_str!("../../../docs/key-combinations.md")),
     ("emulator", "what the emulator does and doesn't do, saving, SD card, USB", include_str!("../../../README.md")),
     ("app", "the window, its settings and its files", include_str!("../../README.md")),
     ("music-programs", "sound to and from a music program over USB", include_str!("../../../docs/usb-sound.md")),
+    ("agents", "how the user sets up agents, and what they may do", include_str!("../../../docs/agents.md")),
     ("known-issues", "what looks wrong and isn't", include_str!("../../../docs/known-issues.md")),
 ];
 

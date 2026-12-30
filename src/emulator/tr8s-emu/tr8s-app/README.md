@@ -31,14 +31,16 @@ The first pattern shows after about three seconds.
 | Where | What is there |
 | --- | --- |
 | Panel | Click buttons, drag knobs and faders. ⌘K shows each control's key; ⌘L or a right-click holds a button down |
-| Toolbar | Pause, restart, sound, recording, and how much of the full sound quality the Mac manages |
+| Title bar | How it runs, and how much of the full sound quality the Mac manages; messages, for some seconds; buttons to hold a button, show keys, record, turn sound off, pause, restart, change files and open the inspector |
+| Panel menu | The main modes (⌘1 to ⌘8), and holding buttons |
 | File menu | Open files, change the three it runs from, or open recent ones again; save a recording, an SD card or a memory dump |
 | Device menu | Restart, sound on or off, USB, EXT IN, SD cards, recording |
+| Help menu | The guides, Roland's manual and Save Problem Report |
 | Inspector (⌥⌘I) | **Run:** files, speed, sound, and whether your changes are saved. **MIDI:** ports, traffic and trigger pulses. **Core 1:** the firmware's own messages. **Registers:** hardware we have no model of |
 
 The emulator guide explains each part: [keyboard](../README.md#keyboard), [MIDI](../README.md#midi-in),
 [EXT IN](../README.md#ext-in), [saving](../README.md#saving), [SD cards](../README.md#sd-card), [USB](../README.md#usb),
-[sound to and from a music program](../docs/usb-sound.md) and [usbdiag](../README.md#usbdiag).
+[sound to and from a music program](../docs/usb-sound.md), [agents](../docs/agents.md) and [usbdiag](../README.md#usbdiag).
 
 ## Settings
 
