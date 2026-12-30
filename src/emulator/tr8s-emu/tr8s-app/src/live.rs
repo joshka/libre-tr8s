@@ -21,10 +21,15 @@ const CEILING: f32 = 0.6;
 const RETURN: f32 = 1.0 - 1.0 / (4.0 * SAMPLE_HZ as f32);
 const MS: u64 = SAMPLE_HZ / 1000;
 /// Sound kept ready for the audio device: as little as works, within these limits.
-const LEAST: u64 = 6 * MS;
+const USB_MIN: u64 = 6 * MS;
+// Rune can fill a whole Core Audio buffer in back-to-back reads. At 44.1 kHz,
+// 512 frames plus resampling lookahead take about 12.3 ms at our rate. Leave
+// more than 30% in the ring so pace() still runs every sample after that burst.
+const SPEAKER_MIN: u64 = 18 * MS;
 const MOST: u64 = 30 * MS;
 /// The share of the time to spend, which leaves room for hiccups.
 const LOAD: f64 = 0.75;
+const RESERVE: f64 = 0.3;
 const LOWEST: f64 = 0.02;
 const LOST: u64 = 1000 * MS;
 const STARTING: u64 = 5000 * MS;
@@ -251,7 +256,8 @@ impl Live {
     }
 
     fn new(ring: Arc<Ring>, output: Output, filler: Filler) -> Live {
-        Live { ring, _output: output, beside: None, filler, sound: vec![], target: 16 * MS, missed: 0, settled: false, load: LOAD, pace: 0.25 }
+        let target = if matches!(filler, Filler::Mix(_)) { SPEAKER_MIN } else { 16 * MS };
+        Live { ring, _output: output, beside: None, filler, sound: vec![], target, missed: 0, settled: false, load: LOAD, pace: 0.25 }
     }
 
     pub fn rest(&self, on: bool) {
@@ -279,7 +285,7 @@ impl Live {
     /// The share of the DSPs' samples to run for the next piece: fewer the closer the end is.
     pub fn pace(&self) -> f64 {
         let ready = self.ring.ready().max(0) as f64 / self.target as f64;
-        if self.pace == 1.0 && ready > 0.3 { 1.0 } else { (self.pace * (ready * 1.5).min(1.0)).max(LOWEST) }
+        if self.pace == 1.0 && ready > RESERVE { 1.0 } else { (self.pace * (ready * 1.5).min(1.0)).max(LOWEST) }
     }
 
     /// Takes what the DSPs made of the last `due` samples, which took `spent`, and what of it the computer
@@ -320,8 +326,15 @@ impl Live {
         let ms = due as f64 / MS as f64;
         let load = (spent.as_secs_f64() * 1000.0 / ms).min(4.0);
         self.load += (load - self.load) * (ms / 20.0).min(1.0);
+        // A busy step need not cost samples. At full quality let the queue
+        // absorb it, and only back off if we actually run short.
+        let ready = self.ring.ready();
+        let wanted = if ready >= self.target as i64 || (self.pace == 1.0 && ready as f64 > RESERVE * self.target as f64) {
+            2.0
+        } else {
+            self.pace * LOAD / self.load.max(0.01)
+        };
         // Quick to give way, slow to come back, so that the quality doesn't flutter.
-        let wanted = self.pace * LOAD / self.load.max(0.01);
         let per_ms = if wanted < self.pace { 0.05 } else { 0.005 };
         self.pace = (self.pace + (wanted.min(2.0) - self.pace) * (per_ms * ms).min(1.0)).clamp(LOWEST, 1.0);
         let missed = self.ring.missed.load(Relaxed);
@@ -334,7 +347,8 @@ impl Live {
         } else {
             // Try for less again: a millisecond every ten seconds, or every 30 once that has failed.
             let shrink = self.ring.made.load(Relaxed) % (if self.settled { 30 } else { 10 } * SAMPLE_HZ) < due;
-            self.target = (self.target - shrink as u64 * MS).max(LEAST);
+            let least = if matches!(self.filler, Filler::Mix(_)) { SPEAKER_MIN } else { USB_MIN };
+            self.target = (self.target - shrink as u64 * MS).max(least);
         }
         self.missed = missed;
     }
@@ -381,6 +395,30 @@ mod tests {
         assert!(all[1900] < 0.001);
         assert_eq!(ring.ready(), 700 - 4 * 480);
         assert_eq!(ring.missed.load(Relaxed), 3);
+    }
+
+    #[test]
+    fn speaker_bursts_keep_full_quality_even_after_minutes_of_play() {
+        let mut live = Live::with(AudioOutput::open_silent).unwrap();
+        // Use a separate ring so the silent device cannot race the simulated reads.
+        live.ring = Arc::new(Ring::new(2));
+        let mut playing = Playing::new(live.ring.clone(), false);
+        live.pace = 1.0;
+        for seconds in (10..=360).step_by(10) {
+            // Jump to each opportunity to shorten the queue.
+            let made = seconds * SAMPLE_HZ;
+            live.ring.made.store(made, Relaxed);
+            live.ring.played.store(made - live.target, Relaxed);
+            for chunk in [0.0; 1180 * 2].chunks_mut(480) {
+                playing.render(chunk);
+            }
+            live.steer(MS, Duration::from_micros(900));
+            assert_eq!(live.missed(), 0);
+            assert_eq!(live.pace(), 1.0, "at {seconds} s");
+        }
+        // A further read without replenishment really does put playback at risk.
+        playing.render(&mut [0.0; 480]);
+        assert!(live.pace() < 1.0);
     }
 
     /// Runs `seconds` of steps that cost `fixed + pace * rest` milliseconds for each millisecond.
