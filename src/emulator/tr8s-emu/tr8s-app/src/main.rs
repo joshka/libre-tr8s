@@ -1688,29 +1688,84 @@ pub mod tests {
         assert!(app.message.as_ref().unwrap().0.contains("unplugged"));
     }
 
-    /// Everything but the loudspeaker, for a while: `cargo test --release live_sound -- --nocapture`.
+    /// Lets that much of the device's time pass.
+    fn pass(app: &mut App, ms: u64) {
+        let from = app.run.as_ref().unwrap().engine.frame().ms;
+        assert!(wait(app, |f| f.ms > from + ms), "stands still");
+    }
+
+    /// Goes to a pattern, both numbered from 0. Holding PTN SELECT asks for the bank.
+    fn choose_pattern(app: &mut App, bank: u8, pattern: u8) {
+        app.press(front::PTN_SELECT);
+        pass(app, 600);
+        tap(app, front::STEP + bank);
+        app.release(front::PTN_SELECT);
+        pass(app, 300);
+        tap(app, front::STEP + pattern);
+        pass(app, 300);
+    }
+
+    /// Everything but the loudspeaker, for a while: `cargo test --release live_sound_keeps -- --nocapture`.
+    /// With both dumps it plays their patterns. Without them there are only empty ones, which is far less to do.
     #[test]
     fn live_sound_keeps_up_with_the_clock() {
         let Some(image) = image() else { return };
+        let dump = |name: &str| local(name).map(|path| Arc::new(std::fs::read(path).unwrap()));
+        let dumps = dump("boot-flash.bin").zip(dump("sample-flash.bin"));
         let mut app = App::new();
-        app.open(&[image]);
-        assert!(wait(&mut app, |f| f.text().contains("PTN_001")), "{}", app.frame.text());
-        app.press(front::START);
-        app.release(front::START);
-        assert!(wait(&mut app, |f| f.leds[27] > 100), "START doesn't light");
-        let engine = |app: &App| (app.run.as_ref().unwrap().engine.frame().ms, app.run.as_ref().unwrap().engine.details().sound.unwrap());
-        let (start, from) = (Instant::now(), engine(&app));
-        let mut slowest = 0;
-        for _ in 0..8 {
-            std::thread::sleep(Duration::from_millis(500));
-            let (ms, sound) = engine(&app);
-            let late = start.elapsed().as_millis() as i64 - (ms - from.0) as i64;
-            slowest = slowest.max(late);
-            let quality = app.run.as_ref().unwrap().engine.frame().quality.unwrap();
-            println!("late {late} ms, quality {quality:.2}, {:.0} ms kept ready, {} gaps", sound.0, sound.1 - from.1.1);
+        let real = dumps.is_some();
+        if let Some((flash, nor)) = dumps {
+            (app.flash, app.nor) = (Some(flash), Some(nor));
+        } else {
+            eprintln!("Without both dumps this is the lighter check, of a sequencer without notes");
         }
+        app.open(&[image]);
+        if real {
+            assert!(wait(&mut app, |f| f.ms > 4700), "only {} ms", app.frame.ms);
+            // An ordinary one, and the one that costs the most (`tr8s bench --scan`).
+            for (name, bank, pattern) in [("1-01", 0, 0), ("2-12", 1, 11)] {
+                choose_pattern(&mut app, bank, pattern);
+                keeps_up(&mut app, name, true);
+            }
+        } else {
+            assert!(wait(&mut app, |f| f.text().contains("PTN_001")), "{}", app.frame.text());
+            keeps_up(&mut app, "an empty pattern", false);
+        }
+    }
+
+    /// Plays the chosen pattern for four seconds. If it has `notes`, they must come all the time and be heard.
+    fn keeps_up(app: &mut App, name: &str, notes: bool) {
+        tap(app, front::START);
+        assert!(wait(app, |f| f.leds[27] > 100), "START doesn't light");
+        app.toggle_recording();
+        println!("{name}: {}", app.frame.text());
+        let engine = |app: &App| {
+            let engine = &app.run.as_ref().unwrap().engine;
+            (engine.frame(), engine.details())
+        };
+        let (start, from) = (Instant::now(), engine(app));
+        let (mut slowest, mut played) = (0, from.1.notes);
+        for half in 1..=8 {
+            std::thread::sleep(Duration::from_millis(500));
+            let (frame, details) = engine(app);
+            let late = start.elapsed().as_millis() as i64 - (frame.ms - from.0.ms) as i64;
+            slowest = slowest.max(late);
+            let (ready, gaps) = details.sound.unwrap();
+            println!("late {late} ms, quality {:.2}, {ready:.0} ms kept ready, {} gaps, {} notes", frame.quality.unwrap(), gaps - from.1.sound.unwrap().1, details.notes - from.1.notes);
+            if notes && half % 2 == 0 {
+                assert!(details.notes > played, "{name} plays no notes in second {}", half / 2);
+                played = details.notes;
+            }
+        }
+        app.toggle_recording();
+        assert!(wait(app, |f| f.recording.is_none()));
+        let take = app.run.as_ref().unwrap().engine.take().expect("a recording");
+        let peak = take.iter().flatten().fold(0.0f32, |m, v| m.max(v.abs()));
+        println!("{name}: {slowest} ms late at most, peak {peak:.4}");
+        tap(app, front::START);
+        assert!(!notes || peak > 1e-3, "{name} is silent");
         // Whatever else the Mac is doing, the sequencer must not fall behind.
-        assert!(slowest < 300, "{slowest} ms late");
+        assert!(slowest < 300, "{name}: {slowest} ms late");
     }
 
     /// The same for USB audio, into a pretended device, or with TR8S_DEVICE=1 the installed one. Prints what
