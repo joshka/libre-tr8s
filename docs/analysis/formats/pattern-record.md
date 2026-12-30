@@ -5,6 +5,7 @@ status: draft
 sources:
   - clean-room analysis of factory pattern banks and real device exports
   - cross-checked against the device .tsv table export (step-for-step)
+  - Roland's MIDI Implementation Chart and Reference Manual (ALT notes, Flam Spacing range)
 parent: Formats
 grand_parent: Analysis
 nav_order: 3
@@ -85,27 +86,48 @@ a step that is on, with its options packed as:
 | bits | field | range | meaning |
 |---|---|---|---|
 | 0–7 | velocity | 1–127 | step on at this velocity; `0` in bits 0–7 ⇒ no step. `0x50` (80) is the default |
-| 8–10 | sub-step | 0–4 | `0` = unset, `1` = 1/1, `2` = 1/2, `3` = 1/3, `4` = 1/4 |
+| 8–10 | sub-step | 0–4 | `0` = unset, `1` = flam, `2` = 1/2, `3` = 1/3, `4` = 1/4 |
 | 11–14 | reserved | 0 | always zero in observed data |
-| 15 | flam | 0/1 | per-step flam attribute |
-| 16–19 | probability | 0–10 | step probability in 10 % steps (`0` = unset / 100 %) |
-| 20–23 | sub-probability | 0–9 | in 10 % steps; only meaningful when a sub-step is set |
+| 15 | ALT | 0/1 | play the instrument's alternate sound (ALT INST) |
+| 16–19 | probability | 0–10 | chance of **not** playing, in 10 % steps: raw `n` plays `(10 − n) × 10` % of the time (`0` = unset, always plays) |
+| 20–23 | sub-probability | 0–9 | same encoding, for the sub-step; only meaningful when a sub-step is set |
 | 24–31 | reserved | 0 | always zero |
 
 So `0x00000050` is the ordinary "step on, velocity 80, no options" word — not an empty cell. The
 empty cell is `0x00000000`. A fresh/empty variation leaves instrument tracks at `0x00000000` while
 the `TRIG` track keeps its all-`0x50` default.
 
+### What the options do
+
+Addresses are for v3.00. Not yet confirmed on a unit.
+
+- **ALT** (bit 15) chooses between two notes for each instrument (`0x60055516`, selector
+  `0x6004FD0C`, table `0x600B8314`). The pairs match the *Note Number* and *Note Number (ALT)*
+  columns of Roland's MIDI Implementation Chart, for example BD 36/35, SD 38/40 and HC 39/54.
+- **Flam** (sub-step `1`) adds one extra hit after a delay chosen by the Flam Spacing setting. The
+  delay table (`0x600B8968`) has nine entries, matching the `0–8` range in the Reference Manual. At
+  setting `0` there is no extra hit.
+- **Sub-steps** `2`, `3` and `4` divide the step's length by that number and play that many hits.
+- **Probability** (`0x6005549C`) is stored as the chance of *not* playing, so raw `3` plays 70 % of
+  the time. The chance of playing is compared with a pseudo-random number (`0x60000620`). Master
+  Probability is added first, except on steps already at 100 %; the manual likewise says it has no
+  effect where no probability is set.
+- **Sub-probability** works the same way. If it fails, the step still plays once, without the flam
+  or sub-step.
+
 ### Evidence and caveats (read before implementing)
 
 - **Velocity**, **sub-step** (bits 8–10 only), and **probability** are exercised in the sample
-  exports and verified against the `.tsv`. Probability values are exactly `0..10`.
-- **flam** (bit 15), **sub-probability** (bits 20–23) and the **accent-weak mask** are **zero
-  throughout the available sample set.** Their bit/field positions rest on the firmware's UI
-  strings and the factory parameter set, not on a witnessed non-zero value in these samples. Treat
-  them as well-founded but not sample-proven.
-- The sub-step → division mapping (`2`→1/2, `3`→1/3, `4`→1/4) follows the UI's `1/N` labelling; the
-  exact value→division pairing is inferred, not directly witnessed.
+  exports, and their bit positions are verified against the `.tsv`. Probability values are exactly
+  `0..10`. The `.tsv` prints step words as raw hex, so it does not show what the values mean.
+- **ALT** (bit 15), **sub-probability** (bits 20–23) and the **accent-weak mask** are **zero
+  throughout the available sample set.** The accent-weak position rests on the firmware's UI strings
+  and the factory parameter set, not on a witnessed non-zero value in these samples. Treat them as
+  well-founded but not sample-proven.
+- *Correction:* earlier versions of this page called bit 15 flam, read sub-step `1` as 1/1, and
+  described probability without saying that the stored value is inverted.
+- *What would confirm it on a unit:* set one ALT step, one flam step and one step with a known
+  probability, export the pattern, and read the three words.
 - This bitfield **applies to PTN step tracks only.** The PRM/motion words are a different encoding
   (they use high bytes such as `0x80xxxxxx` / `0x40xxxxxx` as flags/parameter data) and must **not**
   be decoded with the step bitfield above. Their internal layout is not fully resolved here.
