@@ -283,10 +283,8 @@ pub fn decode(words: &[u16]) -> Insn {
             b'M' => {
                 let w2 = macs.get(next_mac).copied().unwrap_or(0);
                 next_mac += 1;
-                // Two MACs with a second product in class 0x080 write nothing.
-                let off = head >> 5 == 0x80 && units.iter().any(|m| m & 0x800 != 0);
                 multiply(
-                    if off { w & !0xe00 } else { w },
+                    w,
                     w2,
                     imm.value(mode, w as usize & 15),
                     imm.value(w2 >> 10, (w2 >> 6 & 7) as usize + if w2 >> 9 & 1 == 1 { 8 } else { 0 }),
@@ -378,6 +376,17 @@ fn transfer(w: u16, slots: &[u16]) -> Op {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn two_multiplies_with_second_products_both_write() {
+        // r1 = r4·r5 + r4 + r3 and r2 = r6·r5 - r6 + r3.
+        let insn = decode(&[0x1005, 0x1d0d, 0x2d8d, 0x4003, 0xe003]);
+        let sums: Vec<_> = insn.ops.iter().map(|(op, _)| match op {
+            Op::Sum(s) => (s.d, s.p.reg, s.q.reg, s.r.sign, s.r.reg, s.s.imm, s.t.reg, s.writes),
+            other => panic!("{other:?}"),
+        }).collect();
+        assert_eq!(sums, [(1, 4, 5, 1.0, 4, 1.0, 3, true), (2, 6, 5, -1.0, 6, 1.0, 3, true)]);
+    }
 
     #[test]
     fn leaving_out_a_condition_leaves_out_both_its_choices() {
