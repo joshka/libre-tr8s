@@ -2,3 +2,4 @@
 //! around them.
 
 pub mod decode;
+pub mod io;
