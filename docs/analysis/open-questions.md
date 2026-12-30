@@ -342,8 +342,8 @@ These are genuinely unresolved and were not forced to a conclusion.
   **initializes the audio DAC and amplifier** and owns their mute/enable; it **runs a multi-channel DMA
   controller** for sample streaming (the long contiguous blocks of interrupt-vector entries are its
   per-channel DMA interrupts); and it **loads, verifies and enables the signal-processing programs for
-  three DSP blocks** (a master and two slaves). Its boot sequence self-boots, checks CORE0 is present
-  via the mailbox handshake, then enters a main loop and reports "DSP ready"; it carries its own
+  seven DSP blocks** (a master and six slaves; the window table at `0x01139D80` has seven
+  entries). Its boot sequence self-boots, checks CORE0 is present via the mailbox handshake, then enters a main loop and reports "DSP ready"; it carries its own
   version, build number and image checksum. So the division of labour is now clear: **CORE0 is the
   UI / sequencer / MIDI / file core; CORE1 is the DAC + sample-DMA + DSP sound engine.**
   *Still open:* the datasheet names of the release-latch bits (we have functional names only).
