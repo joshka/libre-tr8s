@@ -1,0 +1,241 @@
+//! The address space both cores share: RAM, the decoded-instruction cache, and memory-mapped I/O.
+use crate::decode::{Insn, decode, is_wide};
+use crate::io::Io;
+
+/// RAM regions: name, base, size. Bases and sizes are multiples of 64 KiB.
+pub const RAM: [(&str, u32, u32); 4] = [
+    ("fast RAM", 0x0100_0000, 0x0020_0000),
+    ("SRAM", 0x2000_0000, 0x0010_0000),
+    ("SDRAM", 0x6000_0000, 0x0200_0000),
+    ("core link", 0xe004_0000, 0x0001_0000),
+];
+
+const NONE: u32 = u32::MAX;
+
+
+/// All that an address can reach. RAM is here; every other address goes to `io`.
+pub struct Bus {
+    /// Backing store for every RAM region, back to back.
+    mem: Vec<u8>,
+    /// Offset into `mem` for each 64 KiB of address space, or NONE.
+    map: Vec<u32>,
+    /// One slot per halfword of `mem`.
+    cache: Vec<Insn>,
+    /// Which 256-byte blocks of `mem` have cached instructions.
+    has_code: Vec<bool>,
+    /// The address each core has claimed with LDREX.
+    pub exclusive: [Option<u32>; 2],
+    /// A core ran SEV, which interrupts the other.
+    pub sev: bool,
+    pub io: Box<Io>,
+    /// Stands in for `io` while a device is using the bus.
+    spare: Option<Box<Io>>,
+    /// Core and address of the instruction now executing, for I/O logs.
+    pub who: (usize, u32),
+}
+
+fn zeroed_cache(n: usize) -> Vec<Insn> {
+    let layout = std::alloc::Layout::array::<Insn>(n).unwrap();
+    // SAFETY: all-zero bytes are a valid Insn (Op::Empty is 0), and the layout matches Vec's.
+    unsafe {
+        let p = std::alloc::alloc_zeroed(layout) as *mut Insn;
+        assert!(!p.is_null(), "out of memory");
+        Vec::from_raw_parts(p, n, n)
+    }
+}
+
+impl Default for Bus {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Bus {
+    pub fn new() -> Self {
+        let mut map = vec![NONE; 1 << 16];
+        let mut at = 0u32;
+        for (_, base, size) in RAM {
+            for p in 0..size >> 16 {
+                map[((base >> 16) + p) as usize] = at + (p << 16);
+            }
+            at += size;
+        }
+        let total = at as usize;
+        Bus {
+            mem: vec![0; total + 8],
+            map,
+            cache: zeroed_cache(total / 2 + 4),
+            has_code: vec![false; total / 256 + 1],
+            exclusive: [None; 2],
+            sev: false,
+            io: Box::new(Io::new()),
+            spare: Some(Box::new(Io::new())),
+            who: (0, 0),
+        }
+    }
+
+    #[inline(always)]
+    fn at(&self, a: u32) -> Option<usize> {
+        let base = self.map[(a >> 16) as usize];
+        if base == NONE { None } else { Some((base + (a & 0xffff)) as usize) }
+    }
+
+    #[inline(always)]
+    pub fn fetch(&mut self, pc: u32) -> Insn {
+        if let Some(o) = self.at(pc) {
+            let i = self.cache[o >> 1];
+            let insn = if i.len != 0 { i } else { self.fill(pc, o) };
+            insn
+        } else {
+            Insn { op: crate::decode::Op::Undefined, len: 2, ..Insn::default() }
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn fill(&mut self, pc: u32, o: usize) -> Insn {
+        let hw1 = u16::from_le_bytes([self.mem[o], self.mem[o + 1]]);
+        let hw2 = if is_wide(hw1) { u16::from_le_bytes([self.mem[o + 2], self.mem[o + 3]]) } else { 0 };
+        let i = decode(pc, hw1, hw2);
+        self.cache[o >> 1] = i;
+        self.has_code[o >> 8] = true;
+        self.has_code[(o + 2) >> 8] = true;
+        i
+    }
+
+    #[inline(always)]
+    fn wrote(&mut self, o: usize, n: usize) {
+        if self.has_code[o >> 8] || self.has_code[(o + n - 1) >> 8] {
+            self.invalidate(o, n);
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn invalidate(&mut self, o: usize, n: usize) {
+        for s in (o >> 1).saturating_sub(1)..(o + n).div_ceil(2) {
+            self.cache[s] = Insn::default();
+        }
+    }
+
+    #[inline(always)]
+    pub fn read32(&mut self, a: u32) -> u32 {
+        match self.at(a) {
+            Some(o) => {
+                u32::from_le_bytes(self.mem[o..o + 4].try_into().unwrap())
+            }
+            None => self.slow_read(a, 4),
+        }
+    }
+    #[inline(always)]
+    pub fn read16(&mut self, a: u32) -> u16 {
+        match self.at(a) {
+            Some(o) => {
+                u16::from_le_bytes(self.mem[o..o + 2].try_into().unwrap())
+            }
+            None => self.slow_read(a, 2) as u16,
+        }
+    }
+    #[inline(always)]
+    pub fn read8(&mut self, a: u32) -> u8 {
+        match self.at(a) {
+            Some(o) => self.mem[o],
+            None => self.slow_read(a, 1) as u8,
+        }
+    }
+    #[inline(always)]
+    pub fn write32(&mut self, a: u32, v: u32) {
+        match self.at(a) {
+            Some(o) => {
+                self.mem[o..o + 4].copy_from_slice(&v.to_le_bytes());
+                self.wrote(o, 4);
+            }
+            None => self.slow_write(a, 4, v),
+        }
+    }
+    #[inline(always)]
+    pub fn write16(&mut self, a: u32, v: u16) {
+        match self.at(a) {
+            Some(o) => {
+                self.mem[o..o + 2].copy_from_slice(&v.to_le_bytes());
+                self.wrote(o, 2);
+            }
+            None => self.slow_write(a, 2, v as u32),
+        }
+    }
+    #[inline(always)]
+    pub fn write8(&mut self, a: u32, v: u8) {
+        match self.at(a) {
+            Some(o) => {
+                self.mem[o] = v;
+                self.wrote(o, 1);
+            }
+            None => self.slow_write(a, 1, v as u32),
+        }
+    }
+
+    /// The word and bit a bit-band alias address refers to.
+    fn bit_band(a: u32) -> Option<(u32, u32)> {
+        let region = a & 0xfe00_0000;
+        (region == 0x2200_0000 || region == 0x4200_0000).then(|| {
+            let off = a & 0x01ff_ffff;
+            ((region - 0x0200_0000) + (off >> 5 & !3), off >> 2 & 31)
+        })
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn slow_read(&mut self, a: u32, size: u32) -> u32 {
+        if let Some((word, bit)) = Self::bit_band(a) {
+            return self.read32(word) >> bit & 1;
+        }
+        let mut io = self.lend_io();
+        let v = io.read(self, a, size);
+        self.spare = Some(std::mem::replace(&mut self.io, io));
+        v
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn slow_write(&mut self, a: u32, size: u32, v: u32) {
+        if let Some((word, bit)) = Self::bit_band(a) {
+            let old = self.read32(word);
+            return self.write32(word, old & !(1 << bit) | (v & 1) << bit);
+        }
+        let mut io = self.lend_io();
+        io.write(self, a, size, v);
+        self.spare = Some(std::mem::replace(&mut self.io, io));
+    }
+
+    fn lend_io(&mut self) -> Box<Io> {
+        std::mem::replace(&mut self.io, self.spare.take().expect("a device can't be used by another device"))
+    }
+
+    /// Lets every device that is due catch up with `io.now`.
+    pub fn poll_io(&mut self) {
+        let mut io = self.lend_io();
+        io.poll(self);
+        self.spare = Some(std::mem::replace(&mut self.io, io));
+    }
+
+    /// Copies `bytes` to `a` as a program would, one at a time.
+    pub fn load(&mut self, a: u32, bytes: &[u8]) {
+        for (i, &b) in bytes.iter().enumerate() {
+            self.write8(a + i as u32, b);
+        }
+    }
+
+    pub fn is_ram(&self, a: u32) -> bool {
+        self.at(a).is_some()
+    }
+
+    /// Bytes of RAM starting at `a`, without side effects.
+    pub fn slice(&self, a: u32, n: usize) -> &[u8] {
+        self.at(a).map_or(&[], |o| &self.mem[o..(o + n).min(self.mem.len())])
+    }
+
+    /// A word of RAM without side effects, or 0 outside it.
+    pub fn peek32(&self, a: u32) -> u32 {
+        self.slice(a, 4).try_into().map_or(0, u32::from_le_bytes)
+    }
+}
