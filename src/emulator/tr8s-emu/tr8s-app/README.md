@@ -36,8 +36,8 @@ The first pattern shows after about three seconds.
 | Inspector (⌥⌘I) | **Run:** files, speed, sound, and whether your changes are saved. **MIDI:** ports, traffic and trigger pulses. **Core 1:** the firmware's own messages. **Registers:** hardware we have no model of |
 
 The emulator guide explains each part: [keyboard](../README.md#keyboard), [MIDI](../README.md#midi-in),
-[EXT IN](../README.md#ext-in), [saving](../README.md#saving), [SD cards](../README.md#sd-card), [USB](../README.md#usb)
-and [usbdiag](../README.md#usbdiag).
+[EXT IN](../README.md#ext-in), [saving](../README.md#saving), [SD cards](../README.md#sd-card), [USB](../README.md#usb),
+[sound to and from a music program](../docs/usb-sound.md) and [usbdiag](../README.md#usbdiag).
 
 ## Options
 

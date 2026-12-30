@@ -11,6 +11,7 @@ sounds, presets or keys are here.
 | --- | --- |
 | This page | Using the emulator: [start](#start), [MIDI](#midi-in), [EXT IN](#ext-in), [saving](#saving), [SD card](#sd-card), [USB](#usb), [usbdiag](#usbdiag) |
 | [The app](tr8s-app/README.md) | Finding your way around the window, and its options |
+| [Sound to and from a music program](docs/usb-sound.md) | Recording the TR-8S in Ableton Live or another program, and playing into it |
 | [The `tr8s` command](docs/command-line.md) | Every option, control name and line of the report |
 | [How it works](docs/architecture.md) | The parts, timing, memory, sound, and what isn't real |
 | [Debugging and extending](docs/developing.md) | Tests, finding a fault, adding a device or instruction |
@@ -250,53 +251,16 @@ tr8s boot IMAGE 9000 --flash … --nor … --at 4000:tap:UTILITY --at 4300:turn:
 ```
 
 `--at MS:usb-audio:2` changes to stereo and `usb-audio:0` stops it. What a computer plays to the TR-8S works [in
-the app](#sound-from-a-music-program) and the library (`dsp.audio.usb.play`), but `tr8s` has no option for it.
+the app](docs/usb-sound.md#play-into-the-tr-8s) and the library (`dsp.audio.usb.play`), but `tr8s` has no option for it.
 
 #### Live USB audio
 
-For the 14 channels in a music program as they are played, or to play to the TR-8S from one, install the emulator's
-sound device once:
+Music programs on the same Mac can record the 14 channels as they are played, and play into the TR-8S. Both go through a
+sound device that you install once. [Sound to and from a music program](docs/usb-sound.md) has the steps, what each
+channel carries, and what to do when something is silent.
 
-```sh
-cd usb-device
-make install     # `make uninstall` takes it out again
-```
-
-It asks for an administrator's password, and restarts the Mac's audio service, so stop anything that is recording or
-playing first. `make test` tries the device without installing it.
-
-Then choose Device > Send Sound to USB Audio Device in the app, and record or monitor the input “TR-8S (emulator)” in the
-music program, at 96 kHz. The channels are as above, so for separate drums set UTILITY's `USB Audio` to INDIV, and
-store that with WRITE, System, or it is ASGN again at the next start. The app says so when the drums play only in the
-mix. The app's own loudspeaker sound stops meanwhile, as you would hear everything twice. To hear the mix here all the same,
-choose Device > Also Play on This Mac; it is some 20 ms later than without USB, and USB isn't affected. Levels are the DSPs' own, which
-are low: turn them up in the music program. Device > Play Sound on This Mac goes back.
-
-The app remembers this choice for the next start, but not with `--no-save`. If the sound device is missing then, sound
-plays on this Mac and the app says why.
-
-This adds under 0.1% of a core. The emulator itself needs about a whole core at full quality; with less it lowers the
+Sending adds under 0.1% of a core. The emulator itself needs about a whole core at full quality; with less it lowers the
 quality of all channels alike, as the toolbar then says.
-
-##### Sound from a music program
-
-Choose Device > Take Sound From Music Programs in the app, and play to the output “TR-8S (emulator)” in the music program,
-at 96 kHz. This connects USB if needed, and works wherever the TR-8S's own sound goes. The first time, macOS asks whether
-the app may use the microphone, as it does for any device that can be recorded. No microphone is opened. If the app was
-refused before, allow it in System Settings > Privacy & Security > Microphone.
-
-| Output channels | Go to |
-| --- | --- |
-| 1, 2 | MIX OUT, with the drums, so the Mac's loudspeakers and Record Sound have them |
-| 3–8 | ASSIGN OUT 1 to 6, which the app doesn't play |
-
-As in a TR-8S, none of it goes back over USB, so a recording of the 14 channels has only the drums. While sound goes to
-USB, choose Device > Also Play on This Mac to hear both. It arrives some 20 ms late, plus the sound kept ready. The
-app turns loud sound down as a whole, so if the drums get quiet, turn the music program down. Unlike sending,
-this is off again at the next start.
-
-A device installed before this was added only sends, and the app says so: run `make install` again. The device keeps its
-name and ID, so projects that record from it still find it.
 
 #### usbdiag
 

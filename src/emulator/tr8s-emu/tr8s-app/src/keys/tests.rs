@@ -768,10 +768,10 @@ fn the_documentation_lists_every_combination() {
 fn the_help_menu_leads_to_guides_that_exist() {
     let menus = crate::menus(crate::Menu::default());
     let ids: Vec<_> = menus.iter().map(|m| m.item_id().to_owned()).collect();
-    for id in ["help-keys", "help-combinations", "help-guide", "help-manual", "help-report"] {
+    for id in ["help-keys", "help-combinations", "help-guide", "help-music-programs", "help-manual", "help-report"] {
         assert_eq!(ids.iter().filter(|i| *i == id).count(), 1, "{id}");
     }
-    for path in [crate::COMBINATIONS, crate::GUIDE] {
+    for path in [crate::COMBINATIONS, crate::GUIDE, crate::MUSIC_PROGRAMS] {
         assert!(crate::guide(path).is_ok(), "{path}");
     }
 }
