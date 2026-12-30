@@ -480,7 +480,7 @@ the question turns to running a program of one's own on the device. The path is 
   [DSP audio output path](internals/dsp-audio-output.md).
 
 - **T10 — step-clock internals.** Mostly resolved: the player vtable is static, and the per-step
-  probability, flam and sub-step handling and the note each hit sends to CORE1 are now traced. The
+  probability, flam and sub-step handling and the note each hit sends to CORE1 are now documented. The
   exact tempo→pulse-cadence arithmetic is still open. See [step-clock.md](internals/step-clock.md).
 
 - **T20 — firmware-driven writer end-to-end.** A function-level emulator reproduces the writer

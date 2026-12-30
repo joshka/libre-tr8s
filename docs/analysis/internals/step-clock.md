@@ -107,6 +107,12 @@ flowchart TD
   tick handler (`0x60055858`) counts the interval down and plays each repeat.
 - **ALT** picks the second of two notes for the instrument (`0x6004FD0C`).
 
+![Hit times over two 1/16 steps at 120 BPM: plain steps land on a clock pulse, while shuffled steps, flams and sub-steps are played by a timer between pulses](../../assets/img/step-timing.svg)
+
+*Two 1/16 steps at 120 BPM, calculated rather than measured. The flam is shown with a 28 ms spacing,
+one of the nine Flam Spacing values. Shuffle (`0x60057754`) delays every second step, so that hit
+also comes from the timer.*
+
 The step word does **not** name the sample. That comes from the track's **kit Tone id** (parameter
 near `0x7a7`), resolved to a PCM-table record downstream. [observed/inferred]
 
@@ -135,10 +141,13 @@ CORE1 then turns the note into a voice:
 - **Look up the note.** A 128-entry table (`0x01132B98`) gives the drum and whether it is the ALT
   sound; unlisted notes are marked as such. [observed] Its entries match the *Note Number* and
   *Note Number (ALT)* columns of Roland's MIDI Implementation Chart.
+- **Pick the DSP.** Each drum always uses the same DSP (`0x60C0F8E8`): [observed]
+
+  ![Drums by DSP: BD and SD on DSP 0, LT and MT on 1, HT, RS and TRIG on 2, HC, CH and RC on 3, OH and CC on 4](../../assets/img/drum-dsp-map.svg)
+
 - **Trigger.** A routine in the DSP platform module (`0x60C12F94`) writes the ALT flag and a
   velocity-derived value into DSP memory, waits one sample, then writes zero. The trigger is
-  therefore a pulse one sample wide. [observed] That every note reaches this routine is [inferred];
-  the call goes through a table that was not followed.
+  therefore a pulse one sample wide. [observed] That every note reaches this routine is [inferred].
 - **Start a sample**, for sounds that use one. `0x01105794` writes one block per voice: control at
   `0x411C0000 + voice*4`, routing and playback rate at `0x411CC000 + voice*0x20`, and the wave
   addresses at `0x41184000 + voice*0x20`. Each of the 11 drums has two sets of eight voices.
