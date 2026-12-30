@@ -23,7 +23,7 @@ flowchart TB
     subgraph BMC["Roland BMC SoC"]
         CORE0["ARM CORE0 — control<br/>sequencer · UI · pages<br/>files · MIDI/SysEx"]
         CORE1["ARM CORE1 — audio engine<br/>DAC/amp · sample DMA<br/>DSP load · verify · enable"]
-        DSP["BMC DSP cluster<br/>master + 2 slaves<br/>per-sample synthesis"]
+        DSP["BMC DSP cluster<br/>master + 6 slaves<br/>per-sample synthesis"]
         CORE0 -->|"voice descriptors<br/>(mailbox)"| DSP
         CORE1 --> DSP
     end
@@ -47,7 +47,7 @@ the first core (**CORE0**). The second core (**CORE1**) is the **audio engine**:
 released from reset at boot, runs its own firmware image (copied to `0x01100000`, with
 its own vector table and stack), and its job is to **initialize the DAC and amplifier,
 run the multi-channel sample-streaming DMA, and load, verify and enable the synthesis
-DSP programs** (a master and two slave DSP blocks). CORE1 does *not* run the MIDI path.
+DSP programs** (a master and six slave DSP blocks). CORE1 does *not* run the MIDI path.
 This split is confirmed by reading CORE1's live image through a read-only extension of
 the project's clean-room monitor; see [open questions](../analysis/open-questions.md).
 
