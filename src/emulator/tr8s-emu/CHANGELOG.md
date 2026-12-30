@@ -2,6 +2,11 @@
 
 The app and `tr8s` share one version. TR-8S Emulator > About shows it, and so do `tr8s-app --version` and `tr8s --version`.
 
+## Unreleased
+
+- The cursor on the display no longer jumps about while a pattern plays.
+- Opening or closing the inspector moves the whole panel at once. The printed lines and lettering used to get there first.
+
 ## 0.2.0
 
 - Agents can use the app over MCP, once you allow it in Settings. They can cancel a call, and let go of everything when they leave.
