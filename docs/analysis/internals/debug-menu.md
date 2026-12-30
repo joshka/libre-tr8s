@@ -33,20 +33,25 @@ never looked up by id.
 ## Opening it on stock firmware
 
 No modified firmware is needed. The same PIN should work on releases 1.02 to 3.00; the steps and
-addresses below are for v3.00. Not yet confirmed on a unit.
+addresses below are for v3.00. Confirmed on a v3.00 unit.
 
 1. Open UTILITY, then Version.
 2. Hold SHIFT and press pads 1, 10, 10, 4. Pads 1 to 9 are the digits 1 to 9 and pad 10 is 0, so
    this enters `1004`. The screen shows "Debug Mode ON!".
-3. Hold SHIFT and pad 1, then press ENTER. This opens page 93, the debug menu.
+3. Hold SHIFT and pad 1, keep both held, and press ENTER. This opens page 93, the debug menu (a
+   dump option and a font/character view) — the same one the four-byte change reaches (see
+   [the result](#result-it-worked-on-a-unit-observed)). The pad must stay held through the ENTER
+   press; release it first and you get the version list below instead.
 
 - `4001` turns debug mode off again.
 - After four wrong digits, further digits are ignored until SHIFT + pad 11 clears the entry.
   Reopening the screen also clears it.
 - SHIFT + pad 3 + ENTER opens page 95 instead, a separate screen with its own factory
   (`0x6003058A`). Its purpose is not established.
-- With debug mode on, avoid SHIFT + ENTER with no pad held. It takes a different path whose effect
-  is not established.
+- With debug mode on, SHIFT + ENTER with no pad held opens the component-version list (Ap0, Dt0,
+  Ld0, Up0 versions), not a debug page.
+- With debug mode on, SHIFT + a pad shows extra build fields on the Version screen: pad 13 the
+  destination (DEST), pad 14 the PCM version, pad 15 the build date/time, pad 16 the build number.
 
 Addresses: button handler `0x6002E44A`, digit entry `0x6007B348`, PIN check `0x6007B2EA`, page
 request `0x60019E14`, called from `0x6002E4AE` with index 93 or 95.
