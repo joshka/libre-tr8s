@@ -10,6 +10,7 @@ mod keys;
 mod lcd;
 mod live;
 mod log;
+mod report;
 mod midi;
 mod panel;
 mod recent;
@@ -639,6 +640,14 @@ impl App {
         }
     }
 
+    fn save_report(&mut self, path: &Path) {
+        let done = report::make().and_then(|text| std::fs::write(path, text).map_err(|e| e.to_string()));
+        self.say(match done {
+            Ok(()) => "Report saved. Write what went wrong at its top. It has no firmware, kits or sounds in it.".into(),
+            Err(e) => format!("Can't save the report: {e}"),
+        });
+    }
+
     fn toggle_labels(&mut self) {
         self.labels = !self.labels;
         self.remember_labels();
@@ -866,6 +875,20 @@ fn dump_dialog(tx: &mut Tx) {
     });
 }
 
+fn report_dialog(tx: &mut Tx) {
+    let options = FileDialogOptions {
+        title: "Save Problem Report".into(),
+        file_name: Some("TR-8S Problem Report.txt".into()),
+        filters: vec![("Text files".into(), vec!["txt".into()])],
+        ..Default::default()
+    };
+    tx.save_file(options, |s: &mut App, answer, _| {
+        if let Some(path) = s.picked(answer) {
+            s.save_report(&path);
+        }
+    });
+}
+
 /// What the menu bar's items depend on.
 #[derive(Clone, Default, PartialEq)]
 struct Menu {
@@ -1008,6 +1031,8 @@ fn menus(state: Menu) -> Vec<MenuItem<App>> {
         })
         .id("help-manual")
         .menu("Help"),
+        // Also after the firmware has stopped or was closed.
+        MenuItem::new("Save Problem Report…", |_: &mut App, tx| report_dialog(tx)).id("help-report").menu("Help"),
     ]
 }
 

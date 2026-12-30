@@ -57,6 +57,8 @@ fn utility_opens_its_menu() {
    that both runs begin with the same memory. For bad sound, see the log's `SOUND` lines: the time in
    milliseconds, the percentage of the samples that ran, and new gaps. There is one
    whenever these change, at most each second. Add `--live --pace` with that share, such as 0.5, to hear it again.
+   A problem report from Help > Save Problem Report… works as `LOG` too, for its last run. It repeats exactly only with
+   the same dumps, whose checksums are in its `RUN` line.
 2. **See whether a processor stopped.** The app shows a message, and `tr8s boot` prints `stop` with the reason:
    an unknown instruction, a breakpoint (often the firmware's own failed check) or a jump to nowhere. `trail`
    shows how it got there.

@@ -88,6 +88,13 @@ The circle (⇧⌘R) records what you hear. ⇧⌘P plays it back and ⌘S saves
 is much lower than what the app plays. For an exact rendering instead, use the command line:
 `tr8s boot IMAGE 9000 --flash … --at 4800:tap:START --wav out.wav:4700`.
 
+### When something goes wrong
+
+Help > Save Problem Report… saves a text file for whoever is to look into it. It has the last five runs from
+the app's log: the controls moved, MIDI notes received, what the display showed, how the sound kept up, and the kind
+of Mac. It has no firmware, kits or sounds. Nothing is sent by itself. [Finding a
+fault](docs/developing.md#finding-a-fault) says how to use one.
+
 ### What runs and what is modelled
 
 | Part | How |
