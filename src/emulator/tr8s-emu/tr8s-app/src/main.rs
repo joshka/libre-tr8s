@@ -1,4 +1,5 @@
 //! TR-8S: runs the v3.00 firmware image and shows its front panel.
+mod agents;
 mod awake;
 mod engine;
 mod files;
@@ -151,6 +152,10 @@ pub struct App {
     waker: Option<Waker>,
     handle: Rc<OnceCell<AppHandle<App>>>,
     settings: settings::Settings,
+    /// Lets agents in while it's there.
+    agents: Option<agents::Server>,
+    /// How often the machine was started.
+    starts: u64,
     /// Whether to play what the DSPs make.
     sound: bool,
     /// Whether to play made-up sounds for recordings the sample dump lacks, from the next start of the machine.
@@ -211,6 +216,8 @@ impl App {
             waker: None,
             handle: Default::default(),
             settings: Default::default(),
+            agents: None,
+            starts: 0,
             sound: true,
             stand_ins: true,
             usb: false,
@@ -417,6 +424,33 @@ impl App {
         });
     }
 
+    /// Tells how saving the card went, once it's done. Says whether anything changed.
+    fn check_saving(&mut self) -> bool {
+        let Some(Ok(how)) = self.saving.as_ref().map(Receiver::try_recv) else { return false };
+        self.saving = None;
+        self.say(how);
+        true
+    }
+
+    /// Collects a finished recording. Says whether there was one.
+    fn check_take(&mut self) -> bool {
+        let Some(take) = self.run.as_ref().and_then(|r| r.engine.take()) else { return false };
+        if take.is_empty() {
+            self.say("The recording was too short to keep.");
+        } else {
+            self.say(format!("Recorded {:.1} s. Save it with ⌘S.", take.len() as f64 / tr8s_emu::dsp::SAMPLE_HZ as f64));
+            self.take = Some(take);
+        }
+        true
+    }
+
+    /// Passes on what the machine has to say. Says whether there was anything.
+    fn check_news(&mut self) -> bool {
+        let Some(news) = self.run.as_ref().and_then(|r| r.engine.news()) else { return false };
+        self.say(news);
+        true
+    }
+
     fn start(&mut self, media: Media, name: String) {
         self.start_with(media, name, None);
     }
@@ -425,6 +459,7 @@ impl App {
     fn start_with(&mut self, mut media: Media, name: String, kept: Option<Memory>) {
         // The last run saves its memory first.
         self.run = None;
+        self.starts += 1;
         self.form_open = false;
         self.form = self.files.clone();
         self.remember_files();
@@ -457,9 +492,9 @@ impl App {
         if self.from_mac.is_some() {
             engine.send(Command::FromMac(self.from_mac.clone()));
         }
-        // A latched button is down as the power comes on, as if someone held it.
+        // A latched button is down as the power comes on, as if someone held it. So is one that an agent holds.
         self.hands.keep_latches();
-        for id in self.hands.latches() {
+        for id in self.hands.down() {
             engine.send(Command::Button(id, true));
         }
         self.frame = Frame::default();
@@ -793,29 +828,13 @@ fn poll(app: &mut App, _: f64, tx: &mut Tx) -> bool {
     if app.opening.is_some() || app.opening_from_mac.is_some() {
         tx.wake_after(Duration::from_millis(100));
     }
-    match app.saving.as_ref().map(Receiver::try_recv) {
-        Some(Ok(how)) => {
-            app.saving = None;
-            app.say(how);
-            changed = true;
-        }
-        Some(Err(_)) => tx.wake_after(Duration::from_millis(100)),
-        None => {}
+    changed |= app.check_saving();
+    if app.saving.is_some() {
+        tx.wake_after(Duration::from_millis(100));
     }
-    if let Some(take) = app.run.as_ref().and_then(|r| r.engine.take()) {
-        if take.is_empty() {
-            app.say("The recording was too short to keep.");
-        } else {
-            app.say(format!("Recorded {:.1} s. Save it with ⌘S.", take.len() as f64 / tr8s_emu::dsp::SAMPLE_HZ as f64));
-            app.take = Some(take);
-        }
-        changed = true;
-    }
+    changed |= app.check_take();
     changed |= app.check_sound();
-    if let Some(news) = app.run.as_ref().and_then(|r| r.engine.news()) {
-        app.say(news);
-        changed = true;
-    }
+    changed |= app.check_news();
     if let Some(run) = &app.run {
         let paused = app.frame.paused;
         let frame = run.engine.frame();
@@ -1130,7 +1149,7 @@ fn toolbar(app: &App, ui: Ui, cx: &Cx<App>) -> El {
     // Room for the window's buttons, which full screen hides.
     let leading = if cx.is_full_screen() { 20.0 } else { cx.chrome_insets().leading.max(80.0) + 8.0 };
     let mut bar = row().key("toolbar").w_full().h(TOOLBAR).center_y().gap(4.0).pl(leading).pr(12.0).fill(ui.chrome).window_drag();
-    let Some(run) = &app.run else { return bar.child(t("TR-8S", STRONG, ui.ink)) };
+    let Some(run) = &app.run else { return bar.child(t("TR-8S", STRONG, ui.ink)).child(notice(app, ui)) };
     let paused = app.frame.paused;
     let state = match &app.frame.fault {
         Some(_) => "Stopped".to_string(),
@@ -1151,7 +1170,7 @@ fn toolbar(app: &App, ui: Ui, cx: &Cx<App>) -> El {
     };
     bar = bar
         .child(col().child(t(if run.media.known { "TR-8S v3.00" } else if run.media.usbdiag { "usbdiag" } else { "TR-8S" }, STRONG, ui.ink)).child(t(state, SMALL, ui.dim)).help(run.name.clone()))
-        .child(el().grow(1.0));
+        .child(notice(app, ui));
     let latches = app.hands.latches();
     if app.hands.armed || !latches.is_empty() {
         let text = if app.hands.armed { "Press the button to hold".into() } else { format!("Holding {}  ✕", latches.iter().map(|&id| front::button_name(id)).collect::<Vec<_>>().join(" + ")) };
@@ -1192,6 +1211,19 @@ fn toolbar(app: &App, ui: Ui, cx: &Cx<App>) -> El {
     bar
 }
 
+/// What the app has to say, in the free part of the title bar. A long message takes two lines, and its help
+/// has all of one that still doesn't fit.
+fn notice(app: &App, ui: Ui) -> El {
+    let room = row().grow(1.0).flex_basis(0.0).min_w(0.0).h_full().px(16.0).center();
+    let fault = app.frame.fault.as_ref().filter(|_| app.run.is_some());
+    let Some(message) = fault.or(app.message.as_ref().map(|m| &m.0)) else { return room };
+    let mark = el().size(6.0, 6.0).radius(3.0).fill(if fault.is_some() { c("#ff4438") } else { ui.accent });
+    let words = rune::text(message.clone()).font(SMALL).color(ui.ink).wrap().max_lines(2).min_w(0.0).shrink();
+    room.child(
+        row().key("notice").role("status").label(message.clone()).help(message.clone()).min_w(0.0).shrink().min_h(28.0).px(12.0).py(4.0).gap(9.0).center_y().radius(8.0).fill(ui.well).child(mark).child(words.a11y_hidden()),
+    )
+}
+
 fn view(app: &App, cx: &mut Cx<App>) -> El {
     app.focused.set(cx.window_focused());
     app.full_screen.set(cx.is_full_screen());
@@ -1217,23 +1249,14 @@ fn view(app: &App, cx: &mut Cx<App>) -> El {
     } else {
         files::view(app, ui, height)
     };
-    let mut window = col()
+    col()
         .w_full()
         .h_full()
         .fill(ui.well)
         .on_drop_files(|s: &mut App, files, _| s.take_files(files))
         .child(toolbar(app, ui, cx))
         .child(hrule(ui))
-        .child(body);
-    let fault = app.frame.fault.clone().filter(|_| app.run.is_some());
-    if let Some(message) = fault.or_else(|| app.message.as_ref().map(|m| m.0.clone())) {
-        window = window.child(
-            row().absolute(0.0, TOOLBAR + 10.0).w_full().justify_center().child(
-                row().h(34.0).px(16.0).center_y().radius(8.0).fill(ui.ink).shadow(6.0, 20.0, Color::BLACK.alpha(0.35)).role("status").child(t(message, BODY, ui.well)),
-            ),
-        );
-    }
-    window
+        .child(body)
 }
 
 // ---- Pictures --------------------------------------------------------------------------------
@@ -1259,6 +1282,8 @@ fn still(app: &mut App, script: &[(u64, &[Command])], end: u64) {
                 Command::ExtIn(ref plug) => Command::ExtIn(plug.clone()),
                 Command::Dump(ref path) => Command::Dump(path.clone()),
                 Command::Quit => Command::Quit,
+                Command::Look { ref space, at, length, ref reply } => Command::Look { space: space.clone(), at, length, reply: reply.clone() },
+                Command::Poke { at, ref bytes, ref reply } => Command::Poke { at, bytes: bytes.clone(), reply: reply.clone() },
                 Command::Usb(on) => Command::Usb(on),
                 Command::Record(on) => Command::Record(on),
                 Command::Sound(on) => Command::Sound(on),
@@ -1285,12 +1310,26 @@ type Scene = (&'static str, fn(&mut App));
 /// builds only, and without sound.
 const SCENES: &[Scene] = &[
     ("ready", |s| still(s, &[], 5000)),
+    ("message", |s| {
+        still(s, &[], 5000);
+        s.say("An agent is using the emulator. Settings has the switch to stop that.");
+    }),
+    // The longest there is, with the least room.
+    ("message-long", |s| {
+        s.latch(front::SHIFT);
+        still(s, &[], 5000);
+        s.say(MIX_ONLY);
+    }),
     ("files", |s| {
         still(s, &[], 5000);
         s.toggle_form();
     }),
     // With `--window settings`.
     ("settings", |s| rune::scene_window(s.settings_window())),
+    ("settings-agents", |s| {
+        s.open_agents_for_picture();
+        rune::scene_window(s.settings_window());
+    }),
     ("settings-files", |s| {
         s.settings.tab = settings::Tab::Files;
         rune::scene_window(s.settings_window());
@@ -1367,7 +1406,7 @@ const SCENES: &[Scene] = &[
     }),
 ];
 
-const USAGE: &str = "usage: tr8s-app [FIRMWARE.bin] [--flash BOOT_FLASH_DUMP.bin] [--nor SAMPLE_FLASH_DUMP.bin] [--sd CARD.img|blank:MB] [--ext-in SOUND.wav] [--no-save] [--usb]\n\nKits, patterns and settings you store with WRITE are kept in ~/Library/Application Support/TR-8S Emulator.\n--no-save starts from the files as they are, and keeps nothing.";
+const USAGE: &str = "usage: tr8s-app [FIRMWARE.bin] [--flash BOOT_FLASH_DUMP.bin] [--nor SAMPLE_FLASH_DUMP.bin] [--sd CARD.img|blank:MB] [--ext-in SOUND.wav] [--no-save] [--usb] [--agents]\n       tr8s-app --mcp\n\nKits, patterns and settings you store with WRITE are kept in ~/Library/Application Support/TR-8S Emulator.\n--no-save starts from the files as they are, and keeps nothing.\n--agents lets agents use the app this time, as Settings > General does for good. Their programs start --mcp.";
 
 #[derive(Debug, Default, PartialEq)]
 struct Arguments {
@@ -1379,6 +1418,8 @@ struct Arguments {
     no_save: bool,
     /// Whether to start with USB connected.
     usb: bool,
+    /// Whether to let agents in, this time.
+    agents: bool,
 }
 
 /// Rune reads its own options (`--snap`, `--scene`, ...) from the same line, so those are passed over.
@@ -1387,6 +1428,10 @@ fn arguments(args: impl Iterator<Item = String>) -> Arguments {
     for arg in args {
         if arg == "--usb" {
             (found.usb, option) = (true, None);
+            continue;
+        }
+        if arg == "--agents" {
+            (found.agents, option) = (true, None);
             continue;
         }
         match option.take().as_deref() {
@@ -1417,10 +1462,17 @@ fn window(app: App, min_height: f32) -> Window<App> {
             if s.run.as_ref().is_some_and(|r| !r.still) {
                 s.restart();
             }
+            if s.settings.start_agents {
+                s.open_agents();
+            }
         }),
         ..AppSpec::without_init("TR-8S", (1320.0, 850.0), view)
     };
-    Window::new(spec).with_state(app).titlebar(Titlebar::new(TOOLBAR)).on_key_up_capture(key_up).on_modifiers(modifiers).on_quit(|s: &mut App, _: &mut Tx| s.close())
+    Window::new(spec).with_state(app).titlebar(Titlebar::new(TOOLBAR)).on_key_up_capture(key_up).on_modifiers(modifiers).on_quit(|s: &mut App, _: &mut Tx| {
+            // Nothing drops the app itself.
+            s.agents = None;
+            s.close();
+        })
         // Otherwise the app would go on for as long as Settings is open.
         .on_close_request(|_: &mut App, tx: &mut Tx| {
             tx.quit();
@@ -1452,6 +1504,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         println!("{USAGE}");
         return Ok(());
     }
+    if std::env::args().nth(1).is_some_and(|a| a == "--mcp") {
+        return Ok(agents::bridge::run()?);
+    }
     let picture = std::env::args().any(|a| a == "--snap");
     // Rune leaves this out of release builds, which would open a window and play aloud instead.
     if picture && !cfg!(debug_assertions) {
@@ -1474,8 +1529,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         app.folder = keeper::folder();
     }
     app.read_settings();
+    app.settings.start_agents |= arguments.agents;
     if picture {
-        (app.sound, app.labels) = (false, false);
+        (app.sound, app.labels, app.settings.start_agents) = (false, false, false);
     }
     if app.flash.as_ref().is_some_and(|f| f.len() != FLASH_SIZE) {
         return Err(format!("--flash: a boot flash dump is {FLASH_SIZE} bytes").into());
@@ -1596,8 +1652,8 @@ pub mod tests {
         let parse = |line: &str| arguments(line.split(' ').map(String::from));
         let image = Some("a.bin".into());
         assert_eq!(parse("a.bin --snap x.png --scene kit"), Arguments { image: image.clone(), ..Default::default() });
-        let all = Arguments { image, flash: Some("f.bin".into()), nor: Some("n.bin".into()), card: Some("c.img".into()), ext_in: Some("e.wav".into()), no_save: true, usb: true };
-        assert_eq!(parse("--flash f.bin --scale 2 --no-save --usb a.bin --nor n.bin --sd c.img --ext-in e.wav"), all);
+        let all = Arguments { image, flash: Some("f.bin".into()), nor: Some("n.bin".into()), card: Some("c.img".into()), ext_in: Some("e.wav".into()), no_save: true, usb: true, agents: true };
+        assert_eq!(parse("--flash f.bin --scale 2 --no-save --agents --usb a.bin --nor n.bin --sd c.img --ext-in e.wav"), all);
     }
 
     #[test]

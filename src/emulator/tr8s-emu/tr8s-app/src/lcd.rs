@@ -97,20 +97,25 @@ fn segments(mut s: Shape, x: f32, k: f32, lit: u8, on: Color, off: Color) -> Sha
     s.rounded_rect([px - 2.2 * k, py - 2.2 * k, 4.4 * k, 4.4 * k], 2.2 * k, if lit >> 7 & 1 == 1 { on } else { off })
 }
 
-pub fn tempo(frame: &Frame, ui: Ui, width: f32, height: f32) -> El {
-    let k = ((height - 12.0) / 40.0).min((width - 12.0) / (4.0 * 31.0));
-    let digits = frame.digits;
-    let text: String = digits
+/// What the tempo display shows, as text.
+pub fn digits(frame: &Frame) -> String {
+    frame
+        .digits
         .iter()
         .flat_map(|d| {
             let n = [0x3f, 0x06, 0x5b, 0x4f, 0x66, 0x6d, 0x7d, 0x27, 0x7f, 0x6f].iter().position(|g| g == &(d & 0x7f));
             [n.map(|n| (b'0' + n as u8) as char), (d & 0x80 != 0).then_some('.')]
         })
         .flatten()
-        .collect();
+        .collect()
+}
+
+pub fn tempo(frame: &Frame, ui: Ui, width: f32, height: f32) -> El {
+    let k = ((height - 12.0) / 40.0).min((width - 12.0) / (4.0 * 31.0));
+    let digits = frame.digits;
     el().key("tempo-display")
         .role("status")
-        .label(format!("Tempo {text}"))
+        .label(format!("Tempo {}", self::digits(frame)))
         .size(width, height)
         .radius(3.0)
         .fill(rune::hex("#0b0606").expect("colour literal"))

@@ -51,6 +51,7 @@ Input files are never changed.
 | `turn:0:N`, `turn:1:N` | Turn VALUE or TEMPO by N steps; negative turns back |
 | `knob:ID:V` | Set a knob or fader to V, 0 to 255 |
 | `pad:FORCE` | Hit the pad, 0 to 255 |
+| `poke:ADDRESS:HEX` | Write bytes to RAM, as in `poke:2008fbc4:41` |
 | `midi:HEX` | Bytes to MIDI IN, as in `midi:99247f` |
 | `clock:BPM` | Send MIDI clocks at that tempo from now on; 0 stops them |
 | `usb:in`, `usb:out` | Plug in the simulated computer, or unplug it |

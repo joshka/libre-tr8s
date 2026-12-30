@@ -12,6 +12,7 @@ sounds, presets or keys are here.
 | This page | Using the emulator: [start](#start), [MIDI](#midi-in), [EXT IN](#ext-in), [saving](#saving), [SD card](#sd-card), [USB](#usb), [usbdiag](#usbdiag) |
 | [The app](tr8s-app/README.md) | Finding your way around the window, and its options |
 | [Sound to and from a music program](docs/usb-sound.md) | Recording the TR-8S in Ableton Live or another program, and playing into it |
+| [Let agents use the emulator](docs/agents.md) | Having Claude Code, Codex or another MCP program work the app |
 | [The `tr8s` command](docs/command-line.md) | Every option, control name and line of the report |
 | [How it works](docs/architecture.md) | The parts, timing, memory, sound, and what isn't real |
 | [Debugging and extending](docs/developing.md) | Tests, finding a fault, adding a device or instruction |

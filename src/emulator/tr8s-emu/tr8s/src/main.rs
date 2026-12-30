@@ -270,6 +270,7 @@ fn boot(args: &[String]) {
                     _ => panic!("unknown action {what}"),
                 },
                 "pad" => m.pad(p[1].parse().unwrap()),
+                "poke" => (u32::from_str_radix(p[1], 16).expect("address in hex")..).zip(midi_bytes(p[2])).for_each(|(at, b)| m.bus.write8(at, b)),
                 "midi" => m.midi_in(&midi_bytes(p[1])),
                 "clock" => m.midi_clock(p[1].parse().expect("beats a minute")),
                 _ => panic!("unknown action {what}"),
