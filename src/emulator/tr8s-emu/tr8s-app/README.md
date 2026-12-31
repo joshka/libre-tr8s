@@ -15,7 +15,7 @@ files. Only the firmware is needed, and usbdiag works without the others:
 
 | File | What it is |
 | --- | --- |
-| Firmware | The v3.00 main image, or usbdiag |
+| Firmware | The v3.00 main image, usbdiag or The Construct OS |
 | Kits and patterns | The full 16 MB boot flash dump. Without it the memory starts empty |
 | Samples | The sample flash (NOR) dump. Without it made-up sounds stand in for recordings |
 
