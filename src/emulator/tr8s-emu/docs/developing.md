@@ -133,6 +133,12 @@ likely or a guess. If it comes from firmware other than v3.00, name the firmware
 apart what it depends on and what we filled in. `COMMON` and `trade` in `tr8s/src/dsp/exec.rs` are an example. Then add or
 change its row in hardware.md.
 
+## Adding a processor instruction
+
+`decode.rs` turns it into an `Insn` and `exec.rs` carries it out. `arm.rs` can be left alone: what its `known` doesn't list
+goes to the interpreter. If you do translate it, mind `may_leave` and `sets`, which decide when flags may be dropped. Then run
+`cargo test --release --lib arm::`, whose random instructions find mistakes that no firmware shows.
+
 ## Adding a DSP instruction
 
 `dsp/decode.rs` turns program words into operations and `dsp/exec.rs` carries them out. Start there. `dsp/jit.rs` can

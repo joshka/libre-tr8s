@@ -1992,6 +1992,17 @@ pub mod tests {
         }
     }
 
+    /// It makes its sound in the processor cores, so it needs their code translated.
+    #[cfg(target_arch = "aarch64")]
+    #[test]
+    fn the_construct_os_keeps_up_with_the_clock() {
+        let Some(update) = local("construct.bin") else { return };
+        let mut app = App::new();
+        app.open(&[update]);
+        assert!(wait(&mut app, |f| f.text().contains("CLUBBED")), "{}", app.frame.text());
+        keeps_up(&mut app, "The Construct OS", false);
+    }
+
     /// Plays the chosen pattern for four seconds. If it has `notes`, they must come all the time and be heard.
     fn keeps_up(app: &mut App, name: &str, notes: bool) {
         tap(app, front::START);

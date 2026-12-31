@@ -52,7 +52,7 @@ pub enum PriorityBits {
     Five,
 }
 
-#[cfg_attr(feature = "probe", derive(Clone))]
+#[cfg_attr(any(test, feature = "probe"), derive(Clone))]
 pub struct Cpu {
     #[cfg(feature = "probe")]
     pub(crate) private_log: Option<Vec<crate::probe::SystemAccess>>,

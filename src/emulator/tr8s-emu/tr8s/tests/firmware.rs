@@ -1513,7 +1513,8 @@ fn skipped_waiting_changes_nothing() {
         b.run_traced(ms * b.hz() / 1000, |_, _| ());
         assert_eq!((a.now, a.bus.io.leds.pwm), (b.now, b.bus.io.leds.pwm), "{what}");
         for (a, b) in a.cpu.iter().zip(&b.cpu) {
-            assert_eq!((a.pc, a.r, a.cycles, [a.n, a.z, a.c, a.v]), (b.pc, b.r, b.cycles, [b.n, b.z, b.c, b.v]), "{what}");
+            // After r14 comes what an instruction leaves behind while it runs.
+            assert_eq!((a.pc, &a.r[..15], a.cycles, [a.n, a.z, a.c, a.v]), (b.pc, &b.r[..15], b.cycles, [b.n, b.z, b.c, b.v]), "{what}");
         }
         for (name, start, size) in tr8s_emu::bus::RAM {
             assert!(a.bus.slice(start, size as usize) == b.bus.slice(start, size as usize), "{name} differs after {what}");
@@ -1860,4 +1861,43 @@ fn the_construct_os_plays_and_lights_up() {
     assert_eq!(screen(&m), "TR-REC:>  1-01 A|CLUBBED TO DEATH");
     let peak = m.bus.io.dsp.audio.out.iter().fold(0f32, |p, s| p.max(s[0].abs()));
     assert!((0.003..0.1).contains(&peak), "{peak}");
+}
+
+/// Both firmwares, with the processors' code translated and not. They have to agree after every turn of the cores.
+#[cfg(all(target_arch = "aarch64", target_os = "macos", not(feature = "probe")))]
+#[test]
+fn translated_code_runs_firmware_as_the_interpreter_does() {
+    fn state(m: &Machine) -> Vec<u32> {
+        m.cpu.iter().flat_map(|c| {
+            let flags = [c.n, c.z, c.c, c.v, c.q].map(u32::from);
+            c.r[..15].iter().chain(&c.s).chain(&flags).copied().chain([c.pc, c.it as u32, c.fpscr, c.control, c.ipsr as u32, c.cycles as u32]).collect::<Vec<_>>()
+        }).collect()
+    }
+    for (name, start, ms) in [("construct.bin", 1300, 2000), (IMAGE, 4000, 4700)] {
+        let Some(file) = local(name) else { continue };
+        let image = tr8s_emu::firmware::image(file).unwrap();
+        let mut both = [false, true].map(|on| {
+            let mut m = Machine::new(&image, flash_for(&image, None));
+            m.bus.translate(on);
+            m
+        });
+        for at in 0..ms {
+            for _ in 0..900 {
+                both.iter_mut().for_each(|m| m.run(200));
+                let [plain, quick] = &both;
+                assert!(state(plain) == state(quick), "{name} at {at} ms: {:x?} {:x?}", state(plain), state(quick));
+            }
+            for m in &mut both {
+                if at == start || at == start + 60 {
+                    m.button(front::START, at == start);
+                }
+            }
+            if at % 100 == 0 {
+                let [plain, quick] = &mut both;
+                for (from, size) in [(0x0100_0000, 0x20_0000), (0x2000_0000, 0x10_0000), (0x6000_0000, 0x200_0000)] {
+                    assert!(plain.bus.slice(from, size) == quick.bus.slice(from, size), "{name}: RAM at {from:x} by {at} ms");
+                }
+            }
+        }
+    }
 }

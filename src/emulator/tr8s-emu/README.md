@@ -321,9 +321,8 @@ last written to it. `nor` and `nordump` read the `--nor` dump, and `ff` where th
 #### The Construct OS
 
 [The Construct OS](https://lihuelsosa.com/construct/) 1.6.2, a community firmware, runs from its update file too. Open `TR8S_UP.bin`
-with ⌘O, or give it to `tr8s`. Its patterns, sound, lights, screen and USB MIDI work, but it is
-[too slow to play live](docs/known-issues.md#the-construct-os-breaks-up-while-it-plays): the sound breaks up in the app.
-`tr8s boot TR8S_UP.bin 10000 --at 1300:tap:START --wav out.wav` makes a whole recording. Not tried: its files on the SD
+with ⌘O, or give it to `tr8s`. Its patterns, sound, lights, screen and USB MIDI work. Playing live takes a Mac with Apple silicon.
+Not tried: its files on the SD
 card, saving, and USB audio. It can't record EXT IN here.
 
 ## Licence

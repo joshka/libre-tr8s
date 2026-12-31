@@ -172,7 +172,6 @@ fn boot(args: &[String]) {
         m.usb_plug(true);
         m.usb_audio(14);
     }
-    // --no-jit runs the DSPs in the interpreter, which the translated code must match.
     if args.iter().any(|a| a == "--live") {
         // The cheaper sums the app uses to keep up with real time.
         m.bus.io.dsp.set_live(true);
@@ -185,7 +184,10 @@ fn boot(args: &[String]) {
     let mut before = 0;
     let (mut stretch, mut filled) = (tr8s_emu::stretch::Stretch::default(), vec![]);
     let mut tail = tr8s_emu::tail::Tail::default();
+    // --no-jit runs the processors and the DSPs in their interpreters, which the translated code must match.
     if args.iter().any(|a| a == "--no-jit") {
+        #[cfg(translates)]
+        m.bus.translate(false);
         m.bus.io.dsp.audio.cores.iter_mut().for_each(|c| c.jit = None);
     }
     if wav.is_some() || usb_wav.is_some() {

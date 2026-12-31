@@ -101,6 +101,19 @@ when something behaves oddly.
 
 GPIO pins, the CRC engine and the cycle counter are small enough to live in `io.rs`.
 
+## Processor code
+
+`cpu.rs` and `exec.rs` interpret the cores' code, an instruction at a time. That is plenty for v3.00, whose cores mostly
+sleep. The Construct OS mixes its sound in them and never rests, so on Apple silicon `arm.rs` translates the code to ARM64,
+in blocks that jump straight to one another.
+
+The interpreter is the reference. It still does whatever isn't translated, one instruction at a time: anything that reaches
+a device, writes to where code was read, or isn't plain computing. A block runs only if it fits in what is left of the
+core's turn. Otherwise a second copy of it counts every instruction, so a turn ends exactly where it would have.
+
+Two tests compare them: one with a million short runs of random instructions, and one with both firmwares, after every turn.
+`--no-jit` runs only the interpreter, and so do the `probe` feature and other computers.
+
 ## Sound
 
 The DSPs run at 96,000 samples a second, one sample for every 1,875 CPU cycles. `Dsp::poll` works out how many

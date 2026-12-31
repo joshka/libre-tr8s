@@ -76,6 +76,8 @@ impl Machine {
     pub fn new(image: &[u8], flash: Vec<u8>) -> Self {
         let mut bus = Bus::new();
         bus.load(IMAGE_BASE, image);
+        #[cfg(translates)]
+        bus.translate(true);
         bus.io.qspi.flash.data = flash;
         bus.io.panel.find_glyphs(image);
         let mut cpu = [Cpu::new(0), Cpu::new(1)];
@@ -347,6 +349,8 @@ impl Machine {
             self.bus.io.now = cpu.cycles;
             cpu.skip_to = if SKIP { until } else { 0 };
             let mut first = true;
+            #[cfg(translates)]
+            let mut starts = true;
             while cpu.cycles < until {
                 if cpu.check || first {
                     first = false;
@@ -356,6 +360,14 @@ impl Machine {
                     if cpu.sleeping || cpu.stop.is_some() {
                         cpu.cycles = until;
                         break;
+                    }
+                }
+                #[cfg(translates)]
+                if SKIP && self.bus.jit.is_some() {
+                    let ran = self.bus.run_translated(cpu, starts, until - cpu.cycles);
+                    starts = false;
+                    if ran > 0 {
+                        continue;
                     }
                 }
                 each(cpu, &mut self.bus);
